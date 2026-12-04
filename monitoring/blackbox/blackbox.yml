@@ -1,0 +1,21 @@
+# Blackbox exporter: sondeos HTTP de disponibilidad (ADR-0012).
+modules:
+  # Disponible = GET /health responde 200.
+  http_2xx:
+    prober: http
+    timeout: 5s
+    http:
+      method: GET
+      valid_status_codes: [200]
+      preferred_ip_protocol: ip4
+
+  # Disponible y con el modelo cargado: el cuerpo de /health del ML debe traer "modelo_cargado": true.
+  http_ml_modelo:
+    prober: http
+    timeout: 5s
+    http:
+      method: GET
+      valid_status_codes: [200]
+      fail_if_body_not_matches_regexp:
+        - '"modelo_cargado"\s*:\s*true'
+      preferred_ip_protocol: ip4

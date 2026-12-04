@@ -3,3 +3,7 @@ pydantic==2.14.1
 uvicorn==0.54.0
 google-genai==2.33.0
 python-dotenv==1.2.4
+prometheus-client==0.21.1
+# FastAPI 0.162 llama a opentelemetry-api con la firma de la 1.45; la 1.46.0 (2026-12-04) la rompe y todo responde 500.
+# Fijada hasta que FastAPI publique la correccion.
+opentelemetry-api==1.45.3

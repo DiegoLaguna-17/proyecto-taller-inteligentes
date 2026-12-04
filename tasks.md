@@ -598,6 +598,14 @@
   - _Refs rationale_: NFR-002; ADR-0008 (tercer despliegue). Como la probabilidad no es bloqueante, una caída del servicio de ML pasaría inadvertida en el flujo del backend.
   - _Output_: Monitor de uptime del servicio de ML en el mismo dashboard que el backend y el servicio NLP.
   - _Verify_: Detener el servicio de ML, o arrancarlo sin el artefacto, dispara una alerta de monitoreo sin afectar las del backend ni las del NLP.
+- [ ] **TASK-026c** [NFR-002]: Instrumentar los tres servicios con métricas Prometheus (`GET /metrics`, `app/metricas.py` en cada uno, `prometheus-client` fijado en cada `requirements.txt`), sin datos personales ni clínicos en las etiquetas. No bloquea las demás tareas.
+  - _Refs rationale_: NFR-002, NFR-001; ADR-0012; ADR-0006 y ADR-0008 (sin código compartido entre servicios).
+  - _Output_: `GET /metrics` en el backend, el NLP y el ML, con métricas HTTP (por plantilla de ruta) y las propias de cada servicio; pruebas `test_metricas.py` en cada uno.
+  - _Verify_: Las pruebas de métricas de los tres servicios pasan (`docker compose --profile pruebas run --rm backend_test`, `nlp_test` y `ml_test`). Tras pedir `/api/chatbot/consulta` con un texto de prueba, ni `/metrics` ni los logs contienen ese texto. La etiqueta `ruta` nunca lleva un identificador real.
+- [ ] **TASK-026d** [NFR-002]: Stack de monitoreo local con Docker (`docker-compose.monitoring.yml`: Prometheus, blackbox exporter y Grafana) con dashboards "Disponibilidad" y "Servicios" y reglas de alerta como código en `monitoring/`. Implementa TASK-026, 026a y 026b en local; el despliegue en Azure queda en TASK-002. No bloquea las demás tareas.
+  - _Refs rationale_: NFR-002; ADR-0012; ADR-0010 (Compose); ADR-0008 (el ML solo en red interna).
+  - _Output_: Archivo de Compose, carpeta `monitoring/` y sección de README para levantarlo.
+  - _Verify_: Con `docker compose --env-file backend/.env -f docker-compose.yml -f docker-compose.monitoring.yml up -d --build`, los objetivos de Prometheus (`/targets`) están en UP y Grafana muestra los dos dashboards. Detener `nlp_service` hace pasar `ServicioCaido` a FIRING solo para el NLP; arrancar el ML sin el artefacto hace pasar `ModeloMLNoCargado` a FIRING sin afectar las demás. El ML sigue sin puertos publicados.
 - [ ] **TASK-027** [NFR-003]: Prueba de carga sobre `POST /api/riesgo/hipoglucemia` del servicio de ML, en la llamada backend → servicio de ML.
   - _Refs rationale_: NFR-003.
   - _Output_: Reporte de latencia bajo carga simulada (ej. con Locust o k6).

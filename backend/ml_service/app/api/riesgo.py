@@ -28,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.errors import ConfiguracionInvalida, ModeloNoDisponible
+from app.metricas import contar_prediccion
 from app.predict import predecir_con_version
 
 logger = logging.getLogger(__name__)
@@ -166,14 +167,18 @@ def predecir_riesgo_hipoglucemia(
         riesgo, version = predictor(paciente.model_dump())
         if not math.isfinite(riesgo) or not 0.0 <= riesgo <= 1.0:
             raise ValueError("probabilidad fuera de rango")
-        return RiesgoHipoglucemiaOutput(riesgo_hipoglucemia=round(riesgo, DECIMALES), version_modelo=version)
+        salida = RiesgoHipoglucemiaOutput(riesgo_hipoglucemia=round(riesgo, DECIMALES), version_modelo=version)
+        contar_prediccion("ok")
+        return salida
     except (ModeloNoDisponible, ConfiguracionInvalida):
         # El motivo de ModeloNoDisponible ya lo registró predict.py (categoría fija, sin rutas).
         # Una variable de entorno inválida también deja al servicio sin poder predecir.
+        contar_prediccion("modelo_no_disponible")
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=MENSAJE_NO_DISPONIBLE) from None
     except Exception as exc:  # noqa: BLE001
         # Solo el nombre de la clase: el texto de la excepción podría contener valores de entrada.
         logger.error("Error inesperado al calcular el riesgo (%s).", type(exc).__name__)
+        contar_prediccion("error")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=MENSAJE_ERROR_INTERNO) from None
 
 

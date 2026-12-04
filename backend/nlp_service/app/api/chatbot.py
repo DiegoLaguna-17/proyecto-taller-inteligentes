@@ -20,6 +20,7 @@ from app.auth import requerir_autenticacion
 from app.config import Settings, obtener_settings
 from app.errors import ConfiguracionInvalida, ProveedorError, ProveedorNoConfigurado, ProveedorTimeout
 from app.llm_client import LLMClient, get_llm_client
+from app.metricas import contar_consulta
 from app.rate_limit import aplicar_limite_de_tasa
 from app.service import responder_consulta
 
@@ -69,18 +70,23 @@ def consultar(
     fabrica: Callable[[Settings], LLMClient] = Depends(fabrica_de_cliente),
 ) -> ConsultaOutput:
     if not consulta.texto.strip() or len(consulta.texto) > settings.chatbot_max_input_chars:
+        contar_consulta("entrada_invalida")
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=MENSAJE_ENTRADA_INVALIDA)
 
     try:
         cliente = fabrica(settings)
         respuesta = responder_consulta(consulta.texto, cliente=cliente, settings=settings)
     except ProveedorNoConfigurado:
+        contar_consulta("no_disponible")
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=MENSAJE_NO_DISPONIBLE) from None
     except ProveedorTimeout:
+        contar_consulta("timeout")
         raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail=MENSAJE_TIMEOUT) from None
     except ProveedorError:
+        contar_consulta("fallo_proveedor")
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=MENSAJE_FALLO_PROVEEDOR) from None
 
+    contar_consulta("ok")
     return ConsultaOutput(respuesta=respuesta)
 
 

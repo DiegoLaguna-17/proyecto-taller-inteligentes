@@ -9,3 +9,7 @@ imbalanced-learn==0.14.2
 scipy==1.15.3
 joblib==1.6.0
 openpyxl==3.1.5
+prometheus-client==0.21.1
+# FastAPI 0.162 llama a opentelemetry-api con la firma de la 1.45; la 1.46.0 (2026-12-04) la rompe y todo responde 500.
+# Fijada hasta que FastAPI publique la correccion.
+opentelemetry-api==1.45.3

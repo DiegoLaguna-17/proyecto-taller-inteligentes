@@ -242,6 +242,28 @@ docker compose exec -T backend python -c "import urllib.request; print(urllib.re
 - El límite de tasa del chatbot usa la IP del cliente. Detrás de Docker o de un proxy hay que poner la IP del proxy en `FORWARDED_ALLOW_IPS`; si no, todos los clientes comparten la misma IP.
 - El backend de negocio todavía no exige autenticación (ver `docs/risks.md`, RB-01): no lo expongas públicamente con datos reales.
 
+### Monitoreo con Prometheus y Grafana (ADR-0012)
+
+Para ver disponibilidad, errores, latencia y el estado del modelo de ML hay un archivo de Compose aparte que se **suma** al principal (el arranque normal no cambia). Es para desarrollo y la exposición de la materia, no para producción real. Diseño en `design.md` § Observabilidad.
+
+```bash
+# 1. Agrega la contraseña de Grafana a backend/.env (obligatoria; ese .env no se versiona). Todo el .env vive en backend/:
+#    GRAFANA_ADMIN_PASSWORD=<elige una contraseña>
+
+# 2. Levantar los servicios y el monitoreo
+docker compose --env-file backend/.env -f docker-compose.yml -f docker-compose.monitoring.yml up -d --build
+docker compose --env-file backend/.env -f docker-compose.yml -f docker-compose.monitoring.yml ps
+```
+| Qué | Dónde |
+|---|---|
+| Grafana (dashboards "Disponibilidad" y "Servicios", carpeta GlucoTracker) | `http://localhost:3000` (usuario `GRAFANA_ADMIN_USER`, por defecto `admin`) |
+| Prometheus (objetivos y alertas) | `http://localhost:9090/targets` y `/alerts` (solo desde este equipo) |
+| Métricas crudas de un servicio | `http://localhost:8000/metrics` (backend) y `http://localhost:8001/metrics` (NLP); el ML solo desde la red interna |
+
+Para comprobar que las alertas funcionan: `docker compose stop nlp_service` y, tras 1 minuto, `ServicioCaido` pasa a FIRING solo para el NLP (en Prometheus, `/alerts`); `docker compose start nlp_service` la apaga. Para parar el monitoreo conservando sus datos: `docker compose --env-file backend/.env -f docker-compose.yml -f docker-compose.monitoring.yml down`.
+
+Las métricas no llevan datos personales ni clínicos: la ruta se registra como plantilla (`/api/pacientes/{id}`) y nunca se guarda el texto de las consultas del chatbot. Se apagan con `METRICS_ENABLED=false`.
+
 ### Hacia Azure (TASK-002 y TASK-002b)
 Las imágenes `runtime` son el artefacto de despliegue (ADR-0003). **Se reutiliza:** los tres Dockerfile, los `healthcheck` sobre `/health`, la configuración solo por variables de entorno, el usuario no root y el volumen para el modelo (en Azure sería un Azure Files o una imagen de datos aparte). **Falta:** elegir App Service o Container Apps, el registro de imágenes (por ejemplo Azure Container Registry), el ingreso interno del servicio de ML (sin IP pública, alcanzable solo desde el backend), los secretos (Key Vault o variables del servicio) y la IP del ingress para `FORWARDED_ALLOW_IPS`.
 

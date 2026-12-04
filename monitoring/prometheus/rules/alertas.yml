@@ -1,0 +1,78 @@
+# Reglas de alerta de GlucoTracker (ADR-0012). Se ven en Prometheus (/alerts) y en el panel "Alertas activas" de Grafana.
+# No hay Alertmanager: para la exposicion basta con que la alerta pase a FIRING (decision documentada en el ADR-0012).
+groups:
+  - name: disponibilidad
+    rules:
+      - alert: ServicioCaido
+        expr: probe_success{job="salud"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "El servicio {{ $labels.servicio }} no responde"
+          description: "GET /health de {{ $labels.servicio }} falla desde hace mas de 1 minuto (NFR-002)."
+
+      - alert: ModeloMLNoCargado
+        expr: probe_success{job="salud_ml_modelo"} == 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "El servicio de ML no tiene el modelo cargado"
+          description: "El /health del ML no informa modelo_cargado=true. Falta el artefacto o no paso la verificacion (ejecutar ml_entrenar_*)."
+
+      - alert: MetricasSinDatos
+        expr: up{job=~"backend|nlp_service|ml_service"} == 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "Prometheus no puede leer /metrics de {{ $labels.servicio }}"
+          description: "El objetivo {{ $labels.job }} esta DOWN para Prometheus (servicio caido o /metrics apagado con METRICS_ENABLED=false)."
+
+  - name: servicios
+    rules:
+      - alert: ErroresServidorAltos
+        expr: |
+          sum by (job) (rate(glucotracker_http_requests_total{estado=~"5.."}[5m]))
+            / sum by (job) (rate(glucotracker_http_requests_total[5m])) > 0.05
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Mas del 5 % de respuestas 5xx en {{ $labels.job }}"
+          description: "Tasa de errores 5xx superior al 5 % durante 5 minutos."
+
+      - alert: LatenciaP95Alta
+        expr: |
+          histogram_quantile(0.95, sum by (job, le) (
+            rate(glucotracker_http_request_duration_seconds_bucket{ruta!="/api/chatbot/consulta"}[5m]))) > 2
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Latencia p95 superior a 2 s en {{ $labels.job }}"
+          description: "El percentil 95 de la duracion de las peticiones supera 2 segundos (sin contar el chatbot, que espera al proveedor LLM)."
+
+      - alert: ChatbotLento
+        expr: |
+          histogram_quantile(0.95, sum by (le) (
+            rate(glucotracker_http_request_duration_seconds_bucket{ruta="/api/chatbot/consulta"}[5m]))) > 10
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Chatbot con latencia p95 superior a 10 s"
+          description: "El proveedor LLM esta tardando demasiado en responder."
+
+      - alert: ChatbotFallosDelProveedor
+        expr: |
+          sum(rate(glucotracker_chatbot_consultas_total{resultado=~"fallo_proveedor|timeout|no_disponible"}[5m]))
+            / sum(rate(glucotracker_chatbot_consultas_total[5m])) > 0.2
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Mas del 20 % de las consultas del chatbot fallan"
+          description: "Fallos, tiempos de espera o falta de configuracion del proveedor LLM."
+
+      - alert: RiesgoMLNoSeCalcula
+        expr: sum(rate(glucotracker_ml_fallos_total[5m])) > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "El backend no logra obtener el riesgo del servicio de ML"
+          description: "Hay llamadas backend -> ML fallando de forma sostenida. El registro del medico sigue funcionando sin el riesgo (ADR-0011)."

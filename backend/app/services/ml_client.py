@@ -15,6 +15,7 @@ import httpx
 
 import app.core.supabase as sb
 from app.core.config import settings
+from app.metricas import contar_calculo_ml
 from app.services import ml_reglas as reglas
 
 logger = logging.getLogger(__name__)
@@ -156,4 +157,5 @@ async def calcular_riesgo_ml(
         _registrar_resultado(resultado, causa)
     except Exception:  # noqa: BLE001 - el log jamás puede romper el registro
         pass
+    contar_calculo_ml(resultado.get("motivo"), causa)  # métrica (ADR-0012): solo códigos fijos, nunca datos
     return resultado

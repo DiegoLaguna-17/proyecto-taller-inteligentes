@@ -18,6 +18,7 @@ from fastapi import FastAPI
 from app.api import riesgo
 from app.config import load_settings
 from app.errors import ConfiguracionInvalida
+from app.metricas import MODELO_CARGADO, instalar_metricas
 from app.predict import modelo_cargado
 
 logger = logging.getLogger("app.main")
@@ -52,6 +53,14 @@ async def lifespan(_app: FastAPI):
     yield
 
 
+def _modelo_cargado_ahora() -> float:
+    """Valor del indicador de modelo cargado en cada scrape: 1 si esta disponible y verificado, 0 si no."""
+    settings = _settings_o_none()
+    if settings is None:
+        return 0.0
+    return 1.0 if modelo_cargado(settings.artefactos_dir, settings.modelo) else 0.0
+
+
 def crear_app(habilitar_docs: Optional[bool] = None) -> FastAPI:
     """
     `habilitar_docs=None` toma ML_ENABLE_DOCS (apagada por defecto). Con la
@@ -80,6 +89,10 @@ def crear_app(habilitar_docs: Optional[bool] = None) -> FastAPI:
             "service": "glucotracker-ml",
             "modelo_cargado": modelo_cargado(settings.artefactos_dir, settings.modelo),
         }
+
+    # Métricas Prometheus en GET /metrics (ADR-0012); se apagan con METRICS_ENABLED=false
+    instalar_metricas(aplicacion)
+    MODELO_CARGADO.set_function(_modelo_cargado_ahora)
 
     # POST /api/riesgo/hipoglucemia y manejadores de error genéricos.
     riesgo.registrar(aplicacion)

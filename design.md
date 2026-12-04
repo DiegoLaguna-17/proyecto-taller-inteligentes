@@ -62,6 +62,7 @@ Las decisiones técnicas críticas del proyecto han sido formalizadas y justific
 10. **ADR-0009:** [Modelo de demo con datos sintéticos](docs/adr/0009-modelo-demo-datos-sinteticos.md) (segundo modelo separado, entrenado con datos generados por reglas clínicas; no cambia el contrato de ADR-0008)
 11. **ADR-0010:** [Contenerización con Docker Compose](docs/adr/0010-contenerizacion-docker-compose.md) (una imagen y un requirements por servicio; el modelo de ML por volumen; el ML solo en una red interna)
 12. **ADR-0011:** [Integración del backend con el servicio de ML](docs/adr/0011-integracion-backend-ml.md) (disparo en el registro del médico, `riesgo_ml` aditivo, regla tipo 2, supuestos y duración por defecto)
+13. **ADR-0012:** [Monitoreo con Prometheus y Grafana](docs/adr/0012-monitoreo-prometheus-grafana.md) (`/metrics` en cada servicio, sondeo de `/health`, dashboards y alertas como código; Docker Compose aparte; sin Alertmanager)
 
 ## Data Models
 
@@ -681,6 +682,10 @@ Solo `mobile/`. **No cambia el backend ni el contrato del ML.** Lee la clave adi
 - **Decisión abierta:** sin motivo ni supuestos en pantalla, el médico no ve las limitaciones del cálculo (duración estimada, comorbilidades no capturadas, falta de HbA1c, por qué no hay valor); decidir con el equipo si se restituyen (CONTEXT.md § Open questions).
 - **Pendiente:** redacción definitiva de la leyenda por el equipo clínico; ningún umbral de interpretación hasta que exista validación.
 
+### Compilación del APK (instalable sin Expo Go)
+
+Para instalar la app en un teléfono como aplicación propia se compila un APK con **EAS Build** (perfil `preview` de `mobile/eas.json`, `buildType: apk`; paquete `com.glucotracker.app`). Es para la demostración de la materia, no para publicar en una tienda. Las variables `EXPO_PUBLIC_*` **se fijan dentro del APK al compilarlo**: si la IP de la PC cambia hay que volver a compilar. `mobile/.env` no se sube a EAS (está en `.gitignore`), así que las variables se definen en EAS (`eas env:create --environment preview`). Mientras el backend corra en una PC local la URL es `http://<IP-de-la-PC>:8000` y `:8001`, sin HTTPS: por eso el plugin `expo-build-properties` activa `usesCleartextTraffic` (Android bloquea el tráfico en claro en las compilaciones de lanzamiento). **Pendiente al desplegar en Azure:** apuntar las URL a HTTPS y quitar `usesCleartextTraffic`. La firma usa la que gestiona EAS; sin cambios en el backend ni en los contratos.
+
 ### Pantallas simuladas (siguen con `mockData.ts`)
 Tras la Fase Móvil 4 **no queda ninguna pantalla simulada**: login, paciente, médico y administrador están conectados. Lo que no tiene endpoint en el backend queda **deshabilitado con aviso** (rechazar solicitudes, cambiar rol o estado de un usuario, desactivar, eliminar, exportar la auditoría, descargar el PDF del reporte) y no cuenta como simulado. Siguen siendo estáticos dos elementos sin fuente real: el botón "Ver Guía" del protocolo de glucemia (médico) y el punto de notificaciones del encabezado (solo en modo simulado, `EXPO_PUBLIC_USE_MOCK=true`). `mockData.ts` solo alimenta ese modo. Sin banners visibles (pendiente de decisión del equipo).
 
@@ -719,11 +724,31 @@ Los tres servicios del backend se empaquetan en imágenes separadas y se levanta
 
 **Azure (ADR-0003, TASK-002 y TASK-002b).** Las imágenes `runtime` son el artefacto de despliegue. Falta decidir el servicio de Azure (App Service o Container Apps), el registro de imágenes, el ingreso interno del ML y los secretos (Key Vault o variables del servicio).
 
+## Observabilidad (Prometheus y Grafana)
+
+Los tres servicios se miden con Prometheus y se ven en Grafana, en un archivo de Compose aparte que se suma al principal ([ADR-0012](docs/adr/0012-monitoreo-prometheus-grafana.md)). Es para desarrollo y la exposición de la materia en Azure, no para producción real ni público. Cubre TASK-026, TASK-026a y TASK-026b en local; el monitoreo en Azure propiamente dicho sigue pendiente (ver Open Questions).
+
+| Componente | Imagen | Puerto en el host | Función |
+|---|---|---|---|
+| `prometheus` | `prom/prometheus` | `127.0.0.1:9090` (`PROMETHEUS_PORT`) | Recoge `GET /metrics` de los tres servicios y las sondas; evalúa las alertas. Está en `publica` y en `red_ml` para alcanzar al ML. |
+| `blackbox` | `prom/blackbox-exporter` | ninguno | Sondea `GET /health` de cada servicio; en el ML exige además `"modelo_cargado": true`. |
+| `grafana` | `grafana/grafana` | `3000` (`GRAFANA_PORT`) | Dashboards "Disponibilidad" y "Servicios". Usuario y contraseña de `GRAFANA_ADMIN_USER` y `GRAFANA_ADMIN_PASSWORD` (obligatoria, en `backend/.env`). |
+
+**Métricas.** Todas las de HTTP llevan el prefijo `glucotracker_`: `glucotracker_http_requests_total{metodo,ruta,estado}` y `glucotracker_http_request_duration_seconds{metodo,ruta}`. La etiqueta `ruta` es la **plantilla** de la ruta, nunca la real; una ruta inexistente se cuenta como `no_encontrada`; `/health` y `/metrics` no se cuentan. Propias de cada servicio: ML `glucotracker_ml_modelo_cargado` y `glucotracker_ml_predicciones_total{resultado}`; NLP `glucotracker_chatbot_consultas_total{resultado}`; backend `glucotracker_ml_calculos_total{resultado}` y `glucotracker_ml_fallos_total{causa}`. **Ninguna etiqueta lleva valores de entrada, textos de consulta, mensajes de error ni datos clínicos o personales (NFR-001).** Cada servicio expone `/metrics` con `prometheus-client` mediante `app/metricas.py` (sin código compartido entre servicios, ADR-0006 y ADR-0008) y se apaga con `METRICS_ENABLED=false`.
+
+**Alertas** (`monitoring/prometheus/rules/alertas.yml`; sin Alertmanager, se ven en Prometheus y en el panel "Alertas activas"): `ServicioCaido` (sonda en 0 durante 1 min), `ModeloMLNoCargado`, `MetricasSinDatos`, `ErroresServidorAltos` (más del 5 % de 5xx), `LatenciaP95Alta` (más de 2 s), `ChatbotLento` (más de 10 s), `ChatbotFallosDelProveedor` y `RiesgoMLNoSeCalcula`.
+
+**Arranque.** `docker compose --env-file backend/.env -f docker-compose.yml -f docker-compose.monitoring.yml up -d --build` (el `.env` del proyecto vive en `backend/`; `--env-file` hace que Compose lea de ahí la contraseña de Grafana y los puertos opcionales). El arranque normal (`docker compose up`) no cambia. Los datos de Prometheus y Grafana viven en los volúmenes `prometheus_datos` y `grafana_datos`.
+
+**Azure.** El mismo archivo sirve en una máquina virtual con Docker. En el despliegue conviene bloquear `/metrics` en el ingreso, porque se publica en los mismos puertos que la API (pendiente de TASK-002, no es un arreglo de seguridad de esta fase).
+
 ## File Structure
 ```
 glucotracker/
 ├── docker-compose.yml       # Los tres servicios del backend (ADR-0010); ML sin puertos publicados
 ├── docker-compose.prueba.yml # Override sin secretos: NLP con proveedor fake y sin autenticación, para probar sin la clave
+├── docker-compose.monitoring.yml # Prometheus, blackbox y Grafana (ADR-0012); se suma al compose principal
+├── monitoring/              # Configuración como código: prometheus/ (prometheus.yml y rules/alertas.yml), blackbox/blackbox.yml y grafana/ (provisioning y dashboards JSON)
 ├── .env.example             # Solo variables de Compose no secretas (ML_MODELO, FORWARDED_ALLOW_IPS)
 ├── mobile/                  # App React Native
 │   ├── src/
@@ -738,6 +763,7 @@ glucotracker/
 │   │   ├── api/              # Routers: auth, medicos, pacientes, administradores, registro, general, pdf
 │   │   ├── schemas/            # Modelos pydantic de entrada
 │   │   ├── services/           # Correo (OTP), caché de OTP y generación de PDF
+│   │   ├── metricas.py         # Métricas Prometheus: GET /metrics, middleware y contadores propios (ADR-0012)
 │   │   ├── models/             # (vacío, sin uso)
 │   │   ├── nlp/                # (vacío, sin uso: el chatbot vive en nlp_service/)
 │   │   └── core/                # Config (carga backend/.env), seguridad (bcrypt), conexión a Supabase, auditoría
@@ -751,6 +777,7 @@ glucotracker/
 │   │   ├── app/
 │   │   │   ├── __init__.py
 │   │   │   ├── main.py         # FastAPI (crear_app): GET /health (informa si el modelo está cargado) + router de riesgo; documentación solo con ML_ENABLE_DOCS=true
+│   │   │   ├── metricas.py     # Métricas Prometheus: GET /metrics, modelo cargado y predicciones por resultado (ADR-0012)
 │   │   │   ├── config.py       # Settings desde variables de entorno del servicio (ML_ARTEFACTOS_DIR, ML_LOG_LEVEL)
 │   │   │   ├── errors.py       # ErrorML, ModeloNoDisponible, ConfiguracionInvalida (mensajes genéricos)
 │   │   │   ├── api/
@@ -778,6 +805,7 @@ glucotracker/
 │   └── nlp_service/         # Servicio NLP independiente (ADR-0006); no importa nada de backend/app/
 │       ├── app/
 │       │   ├── main.py         # FastAPI: GET /health + router del chatbot
+│       │   ├── metricas.py     # Métricas Prometheus: GET /metrics y consultas por resultado, sin el texto (ADR-0012)
 │       │   ├── config.py       # Settings desde variables de entorno del servicio
 │       │   ├── clinical.py     # Copia propia de constantes ADA + descargo médico fijo
 │       │   ├── llm_client.py   # LLMClient + GeminiProvider / FakeProvider (OpenAIProvider diferido)
@@ -871,6 +899,7 @@ El servicio NLP queda **expuesto directamente a la app**, sin pasarela ni backen
 - [ ] **Clasificación ADA para el momento `otro`:** ¿qué regla de hiperglucemia aplica cuando la lectura no es en ayunas ni postprandial? Las etiquetas y los cortes de `reglas_ada.py` también requieren revisión clínica.
 - [ ] **Recall mínimo y umbral de "Alta" del ML (ML-D4):** se fijan tras la fase M2, con revisión clínica; no se inventan.
 - [x] ¿El chatbot usa un LLM externo (API de terceros) o un modelo NLP propio entrenado in-house? — **Resuelta (2026-10-24):** LLM externo con inyección estática de contexto vía system prompt (ver [docs/nlp/adr_system_prompting_vs_rag.md](docs/nlp/adr_system_prompting_vs_rag.md)); proveedor Gemini con interfaz intercambiable (ver [ADR-0005](docs/adr/0005-proveedor-llm-chatbot.md)), desplegado como servicio independiente (ver [ADR-0006](docs/adr/0006-nlp-servicio-independiente.md)).
+- [ ] **Monitoreo en Azure (ADR-0012):** el stack de Prometheus y Grafana corre con Docker Compose; falta decidir dónde se despliega en Azure para la exposición (una máquina virtual con Docker, o Container Apps), si se bloquea `/metrics` en el ingreso y si se agrega Alertmanager con un canal de aviso. La TASK-026 sigue abierta hasta verificarlo en Azure.
 - [ ] ¿Qué servicio de Azure se usará específicamente para notificaciones push (Azure Notification Hubs u otro)?
 - [ ] ¿Cómo se calcula/valida la matrícula médica en REQ-002 — contra un registro externo o solo formato?
 
@@ -907,3 +936,5 @@ El servicio NLP queda **expuesto directamente a la app**, sin pasarela ni backen
 | 1.16.0 | 2026-11-03 | Fase ML-2 (TASK-017g, ADR-0011): pantalla del médico con el riesgo de hipoglucemia (`riesgoMl.ts`, `RiesgoMlBloque`, modal con contenido adicional, modo simulado por última cifra). Solo `mobile/`; sin cambios en el backend ni en el ML. |
 | 1.16.1 | 2026-11-03 | Alineación documental de la Fase ML-2 con la pantalla simplificada: el bloque ya no muestra motivo, faltantes ni supuestos (testIDs retirados) y queda una Decisión abierta. Sin cambios de código. |
 | 1.4.1 | 2026-10-24 | Respuestas del equipo a M1: ADR-0008 (servicio de ML independiente; reemplaza a ADR-0001 para el ML). JSON de metadatos del modelo versionado en git, con la huella del `.pkl` dentro (`sha256_pkl`) y sus campos definidos. Open Question del perfil clínico ampliada con 4 opciones; bloquea TASK-017, no el servicio de ML. Sin cambios en Data Models. |
+| 1.17.0 | 2026-11-28 | Fase de monitoreo (ADR-0012): nueva sección "Observabilidad (Prometheus y Grafana)". Cada servicio expone `GET /metrics` con `prometheus-client` (`app/metricas.py`, etiqueta `ruta` con la plantilla y sin datos personales ni clínicos, `METRICS_ENABLED`). Archivo `docker-compose.monitoring.yml` con Prometheus, blackbox exporter (sondeo de `/health`, y `modelo_cargado` en el ML) y Grafana con dos dashboards y reglas de alerta como código en `monitoring/`. Prometheus se une a `red_ml` para alcanzar al ML sin publicar puertos. Sin Alertmanager ni cAdvisor. Estructura de archivos actualizada. Sin cambios en Data Models ni en los contratos de los servicios. |
+| 1.18.0 | 2026-12-04 | Compilación del APK (demostración): nueva subsección "Compilación del APK" en § App móvil. `mobile/eas.json` (perfil `preview`, APK), `android.package` `com.glucotracker.app` y plugin `expo-build-properties` con `usesCleartextTraffic` en `mobile/app.json`; nombre visible GlucoTracker. Las variables `EXPO_PUBLIC_*` se definen en EAS y se fijan al compilar. Pendiente para Azure: HTTPS y quitar el tráfico en claro. Sin cambios en backend, NLP ni ML ni en Data Models. |

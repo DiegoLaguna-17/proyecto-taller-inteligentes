@@ -1,0 +1,82 @@
+# GlucoTracker - monitoreo con Prometheus y Grafana (ADR-0012, design.md § Observabilidad).
+# Para desarrollo y la exposicion de la materia: NO es un monitoreo de produccion real.
+#
+# Se SUMA al compose principal (no lo reemplaza; el arranque normal no cambia):
+#
+#   docker compose --env-file backend/.env -f docker-compose.yml -f docker-compose.monitoring.yml up -d --build
+#   docker compose --env-file backend/.env -f docker-compose.yml -f docker-compose.monitoring.yml ps
+#   docker compose --env-file backend/.env -f docker-compose.yml -f docker-compose.monitoring.yml down      # los datos quedan en volumenes
+#
+# Grafana:     http://localhost:3000   (usuario y contrasena de GRAFANA_ADMIN_USER / GRAFANA_ADMIN_PASSWORD, de backend/.env)
+# Prometheus:  http://localhost:9090   (solo desde este equipo: se publica en 127.0.0.1)
+#
+# Secretos: NUNCA aqui. La contrasena de Grafana va en backend/.env (no se versiona; ver backend/.env.example). Todo el .env del
+# proyecto vive en backend/ (la raiz es la app movil): por eso se pasa con --env-file backend/.env.
+
+x-salud: &salud
+  interval: 15s
+  timeout: 5s
+  retries: 3
+  start_period: 20s
+
+services:
+  # Recoge /metrics de los tres servicios y las sondas de disponibilidad. Esta en `red_ml` (interna) para alcanzar
+  # al ML, que no publica ningun puerto; sigue sin ser alcanzable desde el host ni desde Internet.
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENCION:-7d}
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/rules:/etc/prometheus/rules:ro
+      - prometheus_datos:/prometheus
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"   # solo el propio equipo; Grafana lo alcanza por la red interna
+    networks: [publica, red_ml, monitoreo]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9090/-/ready"]
+      <<: *salud
+
+  # Sondea GET /health de cada servicio (y exige modelo_cargado=true en el ML). Sin puertos publicados.
+  blackbox:
+    image: prom/blackbox-exporter:v0.25.0
+    command: ["--config.file=/etc/blackbox/blackbox.yml"]
+    volumes:
+      - ./monitoring/blackbox/blackbox.yml:/etc/blackbox/blackbox.yml:ro
+    networks: [publica, red_ml]
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.3.1
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Define GRAFANA_ADMIN_PASSWORD en backend/.env y levanta con --env-file backend/.env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/disponibilidad.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_datos:/var/lib/grafana
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    networks: [monitoreo]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/api/health"]
+      <<: *salud
+
+networks:
+  monitoreo: {}   # Prometheus <-> Grafana
+
+volumes:
+  prometheus_datos: {}
+  grafana_datos: {}

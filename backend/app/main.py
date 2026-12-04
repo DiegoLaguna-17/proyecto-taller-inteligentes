@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 # Routers portados del backend
 from app.api import auth, medicos, pacientes, administradores, registro, general, pdf
+from app.metricas import instalar_metricas
 
 app = FastAPI(
     title="GlucoTracker API",
@@ -35,6 +36,9 @@ app.add_middleware(
 def health_check():
     """Endpoint de salud — usado para verificar TASK-002/TASK-003."""
     return {"status": "ok", "service": "glucotracker-backend"}
+
+# Métricas Prometheus en GET /metrics (ADR-0012); se apagan con METRICS_ENABLED=false
+instalar_metricas(app)
 
 # Registro de routers
 app.include_router(auth.router)

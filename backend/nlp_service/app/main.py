@@ -11,12 +11,17 @@ Se ejecuta desde backend/nlp_service/:
 from fastapi import FastAPI
 
 from app.api import chatbot
+from app.metricas import instalar_metricas
 
 app = FastAPI(
     title="GlucoTracker NLP Service",
     version="0.1.0",
     description="Chatbot educativo sobre diabetes tipo 2 (REQ-006).",
 )
+
+
+# Métricas Prometheus en GET /metrics (ADR-0012); se apagan con METRICS_ENABLED=false
+instalar_metricas(app)
 
 
 @app.get("/health")
