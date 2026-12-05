@@ -63,6 +63,7 @@ Las decisiones técnicas críticas del proyecto han sido formalizadas y justific
 11. **ADR-0010:** [Contenerización con Docker Compose](docs/adr/0010-contenerizacion-docker-compose.md) (una imagen y un requirements por servicio; el modelo de ML por volumen; el ML solo en una red interna)
 12. **ADR-0011:** [Integración del backend con el servicio de ML](docs/adr/0011-integracion-backend-ml.md) (disparo en el registro del médico, `riesgo_ml` aditivo, regla tipo 2, supuestos y duración por defecto)
 13. **ADR-0012:** [Monitoreo con Prometheus y Grafana](docs/adr/0012-monitoreo-prometheus-grafana.md) (`/metrics` en cada servicio, sondeo de `/health`, dashboards y alertas como código; Docker Compose aparte; sin Alertmanager)
+14. **ADR-0013:** [CI/CD con GitHub Actions](docs/adr/0013-ci-cd-github-actions.md) (pruebas de los tres servicios y de la app en cada push y PR a `main`; despliegue por SSH a la VM de Azure solo si pasan; secretos en GitHub, `.env` solo en la VM)
 
 ## Data Models
 
@@ -742,6 +743,10 @@ Los tres servicios se miden con Prometheus y se ven en Grafana, en un archivo de
 
 **Azure.** El mismo archivo sirve en una máquina virtual con Docker. En el despliegue conviene bloquear `/metrics` en el ingreso, porque se publica en los mismos puertos que la API (pendiente de TASK-002, no es un arreglo de seguridad de esta fase).
 
+## Integración y despliegue continuos (GitHub Actions)
+
+Un workflow (`.github/workflows/ci-cd.yml`, [ADR-0013](docs/adr/0013-ci-cd-github-actions.md)) prueba cada cambio y lo despliega en la máquina virtual de Azure. En cada push y pull request a `main` valida los archivos de Compose, ejecuta `backend_test`, `nlp_test` y `ml_test` (ADR-0010) y, en `mobile/`, `typecheck` y `test`. Solo en push a `main` (o ejecución manual) y con el CI en verde, se conecta por SSH a la VM, avanza el repositorio con `git merge --ff-only` al commit probado, reconstruye con `docker compose up -d --build` y verifica `GET /health` del backend y del NLP. Los secretos (`VM_HOST`, `VM_USER`, `VM_SSH_KEY`, `VM_HOST_KEY`) viven en el entorno `azure` de GitHub; el `backend/.env` y el volumen del modelo de ML no se tocan. La compilación del APK sigue manual con EAS. Es para la demostración de la materia, no para producción real.
+
 ## File Structure
 ```
 glucotracker/
@@ -938,3 +943,4 @@ El servicio NLP queda **expuesto directamente a la app**, sin pasarela ni backen
 | 1.4.1 | 2026-10-24 | Respuestas del equipo a M1: ADR-0008 (servicio de ML independiente; reemplaza a ADR-0001 para el ML). JSON de metadatos del modelo versionado en git, con la huella del `.pkl` dentro (`sha256_pkl`) y sus campos definidos. Open Question del perfil clínico ampliada con 4 opciones; bloquea TASK-017, no el servicio de ML. Sin cambios en Data Models. |
 | 1.17.0 | 2026-11-28 | Fase de monitoreo (ADR-0012): nueva sección "Observabilidad (Prometheus y Grafana)". Cada servicio expone `GET /metrics` con `prometheus-client` (`app/metricas.py`, etiqueta `ruta` con la plantilla y sin datos personales ni clínicos, `METRICS_ENABLED`). Archivo `docker-compose.monitoring.yml` con Prometheus, blackbox exporter (sondeo de `/health`, y `modelo_cargado` en el ML) y Grafana con dos dashboards y reglas de alerta como código en `monitoring/`. Prometheus se une a `red_ml` para alcanzar al ML sin publicar puertos. Sin Alertmanager ni cAdvisor. Estructura de archivos actualizada. Sin cambios en Data Models ni en los contratos de los servicios. |
 | 1.18.0 | 2026-12-04 | Compilación del APK (demostración): nueva subsección "Compilación del APK" en § App móvil. `mobile/eas.json` (perfil `preview`, APK), `android.package` `com.glucotracker.app` y plugin `expo-build-properties` con `usesCleartextTraffic` en `mobile/app.json`; nombre visible GlucoTracker. Las variables `EXPO_PUBLIC_*` se definen en EAS y se fijan al compilar. Pendiente para Azure: HTTPS y quitar el tráfico en claro. Sin cambios en backend, NLP ni ML ni en Data Models. |
+| 1.19.0 | 2026-12-04 | CI/CD (ADR-0013): nueva sección "Integración y despliegue continuos (GitHub Actions)" y workflow `.github/workflows/ci-cd.yml` (CI de los tres servicios y de la app móvil; despliegue por SSH a la VM de Azure en push a `main`). Sin cambios en backend, NLP, ML ni en Data Models. |
