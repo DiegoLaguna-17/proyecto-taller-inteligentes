@@ -28,6 +28,10 @@
   - _Refs rationale_: ADR-0008: el servicio no tiene autenticación propia en v1, así que su protección es la red; riesgo de exposición accidental.
   - _Output_: Recurso del servicio de ML en la red interna del despliegue, sin endpoint público; `ML_SERVICE_URL` configurada en el backend como variable de entorno (no en el repositorio).
   - _Verify_: Desde Internet, la URL o IP del servicio no responde (timeout o conexión rechazada). Desde el backend, `GET /health` → 200 por la red interna.
+- [ ] **TASK-002c** [NFR-002]: Pipeline CI/CD con GitHub Actions (`.github/workflows/ci-cd.yml`): en cada push y PR a `main`, validar Compose y correr las pruebas de los tres servicios y de la app móvil; en push a `main`, desplegar por SSH en la VM de Azure si el CI pasó. No bloquea las demás tareas.
+  - _Refs rationale_: NFR-002; ADR-0013; ADR-0010 (pruebas en contenedores); ADR-0003 (Azure).
+  - _Output_: Workflow, secretos `VM_HOST`, `VM_USER`, `VM_SSH_KEY` y `VM_HOST_KEY` en el entorno `azure` de GitHub, y guía en `docs/despliegue-azure.md`.
+  - _Verify_: Un PR con una prueba rota deja el CI en rojo y no despliega. Un push a `main` con el CI en verde actualiza la VM y el último paso confirma `GET /health` del backend y del NLP; el `backend/.env` y el modelo de ML siguen intactos.
 - [x] **TASK-003** []: Scaffolding del proyecto FastAPI (`backend/app/`) con estructura de carpetas de design.md (api, schemas, services, core; el ML y el chatbot son servicios aparte, ADR-0006 y ADR-0008).
   - _Refs rationale_: Estructura base descrita en design.md § File Structure.
   - _Output_: Proyecto FastAPI ejecutable localmente con endpoint `/health`.

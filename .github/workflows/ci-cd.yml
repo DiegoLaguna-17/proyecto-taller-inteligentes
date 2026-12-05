@@ -1,0 +1,135 @@
+# CI/CD de GlucoTracker (ADR-0013).
+# - Pull request a main: solo CI (validacion de Compose, pruebas de los tres servicios y de la app movil).
+# - Push a main: CI y, si todo pasa, despliegue a la maquina virtual de Azure por SSH.
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# En un PR se cancela la ejecucion anterior; en main no, para no cortar un despliegue a medias.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  compose:
+    name: Validar Compose
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: docker-compose.yml
+        run: docker compose config --quiet
+      - name: docker-compose.monitoring.yml (suma al principal)
+        env:
+          GRAFANA_ADMIN_PASSWORD: ci
+        run: docker compose -f docker-compose.yml -f docker-compose.monitoring.yml config --quiet
+
+  pruebas-servicios:
+    name: Pruebas ${{ matrix.servicio }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        servicio: [backend_test, nlp_test, ml_test]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pruebas en contenedor (etapa test del Dockerfile)
+        run: docker compose --profile pruebas run --rm ${{ matrix.servicio }}
+
+  aislamiento-compose:
+    name: Aislamiento en Compose (ML sin puertos publicos)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      # Estas pruebas leen docker-compose.yml de la raiz, que no esta dentro de la imagen de pruebas.
+      - run: PYTHONPATH=. python -m pytest tests/test_aislamiento.py -q -p no:cacheprovider
+
+  mobile:
+    name: App movil (tipos y pruebas)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+
+  desplegar:
+    name: Desplegar en Azure
+    needs: [compose, pruebas-servicios, aislamiento-compose, mobile]
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    environment: azure
+    concurrency:
+      group: desplegar-azure
+      cancel-in-progress: false
+    env:
+      VM_HOST: ${{ secrets.VM_HOST }}
+      VM_USER: ${{ secrets.VM_USER }}
+      VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+      VM_HOST_KEY: ${{ secrets.VM_HOST_KEY }}
+    steps:
+      - name: Preparar SSH
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$VM_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$VM_HOST_KEY" > ~/.ssh/known_hosts
+
+      - name: Actualizar y reconstruir en la VM
+        run: |
+          ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            "$VM_USER@$VM_HOST" 'bash -s' -- "$GITHUB_SHA" <<'REMOTO'
+          set -euo pipefail
+          SHA="$1"
+          cd ~/proyecto-taller-inteligentes
+
+          # Solo avanza (sin forzar): el .env y el volumen del modelo de ML no se tocan.
+          git fetch origin main
+          git merge --ff-only "$SHA"
+
+          # Si el monitoreo esta levantado en la VM, se actualiza junto con el resto.
+          ARCHIVOS="-f docker-compose.yml"
+          if docker ps -a --format '{{.Names}}' | grep -q prometheus; then
+            ARCHIVOS="$ARCHIVOS -f docker-compose.monitoring.yml"
+          fi
+          docker compose --env-file backend/.env $ARCHIVOS up -d --build --remove-orphans
+          docker image prune -f >/dev/null
+
+          # Comprobacion: backend y chatbot responden.
+          for i in $(seq 1 30); do
+            if curl -fsS localhost:8000/health >/dev/null && curl -fsS localhost:8001/health >/dev/null; then
+              echo "Despliegue verificado: $SHA"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Los servicios no respondieron a tiempo" >&2
+          docker compose ps >&2
+          exit 1
+          REMOTO
