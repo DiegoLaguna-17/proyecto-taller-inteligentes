@@ -99,12 +99,24 @@ jobs:
           install -m 700 -d ~/.ssh
           printf '%s\n' "$VM_SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          printf '%s\n' "$VM_HOST_KEY" > ~/.ssh/known_hosts
+
+          # Limpia espacios y saltos de linea que se cuelan al pegar los secretos.
+          HOST=$(printf '%s' "$VM_HOST" | tr -d '[:space:]')
+          USUARIO=$(printf '%s' "$VM_USER" | tr -d '[:space:]')
+          echo "DESTINO=$USUARIO@$HOST" >> "$GITHUB_ENV"
+
+          # Toma solo "ssh-ed25519 <clave>" del secreto (con o sin IP, con o sin comentarios) y la asocia a VM_HOST.
+          CLAVE=$(printf '%s\n' "$VM_HOST_KEY" | tr -d '\r' | grep -v '^#' | grep -o 'ssh-ed25519 [A-Za-z0-9+/=]*' | head -n 1 || true)
+          if [ -z "$CLAVE" ]; then
+            echo "VM_HOST_KEY no contiene una huella ssh-ed25519" >&2
+            exit 1
+          fi
+          printf '%s %s\n' "$HOST" "$CLAVE" > ~/.ssh/known_hosts
 
       - name: Actualizar y reconstruir en la VM
         run: |
           ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes \
-            "$VM_USER@$VM_HOST" 'bash -s' -- "$GITHUB_SHA" <<'REMOTO'
+            "$DESTINO" 'bash -s' -- "$GITHUB_SHA" <<'REMOTO'
           set -euo pipefail
           SHA="$1"
           cd ~/proyecto-taller-inteligentes
