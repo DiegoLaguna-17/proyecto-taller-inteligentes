@@ -8,14 +8,26 @@ Punto de entrada de la aplicación. Ver /requirements.md, /design.md y
 este proyecto sigue Spec Driven Development.
 
 """
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 # Routers portados del backend
 from app.api import auth, medicos, pacientes, administradores, registro, general, pdf
 from app.metricas import instalar_metricas
+from app.core.auth_jwt import instalar_manejadores, verificar_configuracion
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # ADR-0014: con AUTH_REQUIRED=true y un JWT_SECRET inválido el backend no arranca; con false solo avisa
+    verificar_configuracion()
+    yield
+
 
 app = FastAPI(
+    lifespan=lifespan,
     title="GlucoTracker API",
     version="1.0.0",
     description="Backend de GlucoTracker: autenticación, médicos, pacientes, "
@@ -30,6 +42,9 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization"],
 )
+
+# 401 y 403 de la autenticación (ADR-0014) con la forma {"error": ...}
+instalar_manejadores(app)
 
 # Endpoint de salud
 @app.get("/health", tags=["sistema"])

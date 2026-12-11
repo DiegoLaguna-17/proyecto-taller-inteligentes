@@ -1,22 +1,19 @@
-// Sesión en almacenamiento seguro. Solo ids y rol: el backend no emite token (RB-01) y la app no inventa uno.
-// El correo y la contraseña nunca se guardan.
+// Sesión en almacenamiento seguro: ids, rol y, para médico y paciente, el token y su vencimiento (ADR-0014).
+// El correo y la contraseña nunca se guardan. El token nunca se registra en logs.
 import * as SecureStore from 'expo-secure-store';
-import type { SesionUsuario } from './auth.ts';
+import { API_BASE_URL, NLP_API_BASE_URL } from './config.ts';
+import { fijarTokenSesion } from './http.ts';
+import { esSesionValida, type SesionUsuario } from './auth.ts';
+
+export { esSesionValida };
 
 const CLAVE = 'glucotracker_sesion';
-
-export function esSesionValida(x: unknown): x is SesionUsuario {
-  const s = x as Partial<SesionUsuario> | null;
-  return (
-    !!s &&
-    typeof s.id_usuario === 'number' &&
-    typeof s.id_rol === 'number' &&
-    s.id_rol > 0 &&
-    (s.rol === 'paciente' || s.rol === 'medico' || s.rol === 'admin')
-  );
-}
+// El token va al backend de negocio y al servicio NLP (TASK-014d), y a ningún otro origen
+const BASES_DEL_TOKEN = [API_BASE_URL, NLP_API_BASE_URL];
 
 export async function guardarSesion(sesion: SesionUsuario): Promise<void> {
+  // Primero en memoria: las peticiones que siguen al login ya llevan el token
+  fijarTokenSesion(sesion.token, BASES_DEL_TOKEN);
   try {
     await SecureStore.setItemAsync(CLAVE, JSON.stringify(sesion));
   } catch {
@@ -29,13 +26,20 @@ export async function leerSesion(): Promise<SesionUsuario | null> {
     const crudo = await SecureStore.getItemAsync(CLAVE);
     if (!crudo) return null;
     const dato: unknown = JSON.parse(crudo);
-    return esSesionValida(dato) ? dato : null;
+    // Sin token (médico o paciente) o vencida: se pide iniciar sesión de nuevo
+    if (!esSesionValida(dato)) {
+      fijarTokenSesion(null, '');
+      return null;
+    }
+    fijarTokenSesion(dato.token, BASES_DEL_TOKEN);
+    return dato;
   } catch {
     return null;
   }
 }
 
 export async function borrarSesion(): Promise<void> {
+  fijarTokenSesion(null, '');
   try {
     await SecureStore.deleteItemAsync(CLAVE);
   } catch {

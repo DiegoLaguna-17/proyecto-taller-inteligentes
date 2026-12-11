@@ -1,13 +1,13 @@
 # CONTEXT.md
 > GlucoTracker — Live session journal
-> Last updated: 2026-11-03 — Session 32
+> Last updated: 2026-12-04 — Session 33
 
 ## ⚡ Resume from here
 
-**Active task:** TASK-017 (Fase ML-1/ML-2): 017g (pantalla del médico con el riesgo) hecha; sobre la integración de la Fase ML-1: integración backend ↔ ML en `POST /api/medicos/registrar/glucosa` (ADR-0011). 017h (captura de `anio_diagnostico` y comorbilidades) queda pendiente.
-**Phase:** Phase 3-4: Lógica de Negocio y API (backend de Adrian fusionado; ML y NLP como servicios aparte)
-**Status:** in progress — backend fusionado y verificado (87 + 237 + 90 pruebas); contrato y esquema del backend por reconciliar con design.md (TASK-029)
-**Blocker (if any):** TASK-017 necesita resolver la Open Question del perfil clínico en Data Models (los campos que pide el modelo no existen en T_Paciente)
+**Active task:** TASK-014 — Etapa A de seguridad (`docs/plan-seguridad.md`, ADR-0014): token JWT solo para médicos y pacientes. Fases 0 a 4 (014a emisión, 014b rutas, 014c app, 014d NLP) hechas y sin commitear; el usuario prueba todo en local y hace un solo commit. Pendiente del usuario: compilar el APK (`versionCode` 2), probar en el teléfono y seguir el orden de despliegue de ADR-0014. Nada se commitea hasta el final: el usuario prueba todo en local y hace un solo commit. Al final de cada fase, parar y esperar al usuario.
+**Phase:** Phase 4: Capa de API (seguridad)
+**Status:** in progress — Fase 4 cerrada: el NLP verifica el token; backend 419, NLP 134, móvil 245 pruebas
+**Blocker (if any):** ninguno. TASK-017h sigue pendiente aparte (perfil clínico).
 
 > On session start: read this file first, then requirements.md,
 > design.md, and tasks.md. Do not ask what to work on — resume
@@ -19,6 +19,11 @@
 
 | # | Date | What was done | Files changed |
 |---|---|---|---|
+| 33 | 2026-12-10 | Etapa A, Fase 4 (TASK-014d, avance de TASK-025a): el NLP verifica el JWT (`app/auth.py`), límite de tasa por usuario, `JWT_SECRET` propio (misma copia que el backend, sin cambiar Compose), `CHATBOT_REQUIRE_AUTH` pasa a `false` por defecto (decisión del usuario), comprobación al arrancar; la app envía el token también al chatbot. 37 pruebas nuevas en el NLP (134) y 6 en la app (245). | backend/nlp_service/app/{auth,config,main,rate_limit}.py, backend/nlp_service/{requirements.txt,.env.example,README.md}, backend/nlp_service/tests/{conftest,test_auth,test_api_chatbot,test_config}.py, mobile/src/services/{http,sesion,chatbot}.ts, mobile/src/services/sesionToken.test.ts, mobile/README.md, design.md, docs/adr/0014, tasks.md, docs/risks.md, CONTEXT.md |
+| 33 | 2026-12-04 | Etapa A, Fase 3 (TASK-014c): token en la sesión de la app (`auth.ts`, `sesion.ts`), `Authorization` solo al backend (`fetch` y XHR), 401 de sesión terminada salvo login/verify-otp, 403 sin cerrar sesión, `App.tsx` con el aviso, `versionCode` 1 → 2; 19 pruebas nuevas (móvil 239). Cierre de la Fase 2: log del fallo de la base con la clase y la plantilla de ruta (backend 419). | mobile/{App.tsx,app.json,README.md}, mobile/src/services/{auth,sesion,http}.ts, mobile/src/services/sesionToken.test.ts, backend/app/core/auth_jwt.py, backend/tests/test_autorizacion.py, design.md, tasks.md, docs/risks.md, CONTEXT.md |
+| 33 | 2026-12-04 | Etapa A, Fase 2 (TASK-014b): dependencias de rol y verificadores de propiedad en `core/auth_jwt.py`, manejadores 401/403, 15 endpoints protegidos más el cambio de contraseña, auditoría desde el token, `python-jose` retirado; 215 pruebas nuevas (backend 416). | backend/app/core/{auth_jwt.py,audit.py}, backend/app/main.py, backend/app/api/{medicos,pacientes,registro,pdf,auth}.py, backend/requirements.txt, backend/tests/{conftest.py,test_autorizacion.py}, design.md, tasks.md, CONTEXT.md |
+| 33 | 2026-12-04 | Etapa A, Fase 1 (TASK-014a): `core/auth_jwt.py` con PyJWT 2.15.1, `JWT_SECRET` sin valor por defecto, `JWT_EXPIRE_MINUTES`, `AUTH_REQUIRED` (por defecto `false`: arranca sin secreto y `verify-otp` responde igual que antes), comprobación en el `lifespan`, `token` y `expires_in` en `verify-otp` para médico y paciente; 38 pruebas nuevas; README de mobile con la prueba local con `AUTH_REQUIRED=true`. Correcciones de la Fase 0: design.md 1.20.0 tras la fila del CI/CD y aviso en el § 4 del plan. | backend/app/core/{auth_jwt.py,config.py}, backend/app/{main.py,api/auth.py}, backend/{requirements.txt,.env.example}, backend/tests/{test_auth_jwt.py,test_aislamiento.py}, mobile/README.md, design.md, docs/adr/0014, docs/plan-seguridad.md, tasks.md, CONTEXT.md |
+| 33 | 2026-12-04 | Etapa A de seguridad, Fase 0 (solo documentación): verificación de solo lectura en Supabase (relación `paciente.id_medico`; las tablas `usuario_rol`, `rol_permiso`, `permiso` y `roles` existen con datos y el backend no las usa), matriz de endpoints confirmada contra el código y la app (el médico también usa `datosGlucosa` y `registrarAlerta`), decisiones del usuario (HS256, 5 h sin renovación y cierre local, PDF con token, rol + propiedad con la matriz ajustada). ADR-0014, design.md 1.20.0, TASK-014a a 014d, RB-07. Sin código. | docs/adr/0014-autenticacion-jwt.md, design.md, tasks.md, docs/risks.md, CONTEXT.md |
 | 32 | 2026-11-03 | Alineación documental (solo docs y README del móvil): `RiesgoMlBloque` simplificado a mano por el autor (sin motivo, faltantes ni supuestos); se retiran sus testIDs de la documentación y se anota la decisión abierta. Sin cambios de código. | design.md, mobile/README.md, docs/adr/0011, docs/ml/integracion_backend_ml.md, tasks.md, CONTEXT.md |
 | 31 | 2026-11-03 | Fase ML-2 (TASK-017g), solo `mobile/`: spec primero (design.md 1.16.0, tasks.md); pantalla del médico con el riesgo de hipoglucemia (`riesgoMl.ts`, `RiesgoMlBloque`, modo simulado). | design.md, tasks.md, CONTEXT.md, mobile/ |
 | 30 | 2026-11-03 | Fase ML-1b (TASK-017i): `riesgo_ml.faltantes` y log por cálculo para diagnosticar `datos_insuficientes`. Documentación primero (ADR-0011, design.md 1.15.1, tasks.md). | backend/, docs, tasks.md, CONTEXT.md |
@@ -114,6 +119,8 @@
 | M5a: `backend/app/ml/` conservó `riesgo.py` y copias idénticas de `data_prep.py` y `predict.py` solo hasta TASK-011e (retiradas en la sesión 14); el Excel solo se movió | Decisión del usuario (respuesta a un conflicto entre "no mover riesgo.py" y "dejar el backend funcionando") | 12 |
 | M5a: scipy 1.15.3 y numpy 2.4.6 (con scikit-learn 1.5.2 y pandas 2.2.3), la combinación más reciente sin el aviso `iprint`; `baseline_metrics.json` se ignora en git (derivado del JSON versionado); `exportar_dataset.py` escribe en `ml_service/data/` | Petición del usuario ("la combinación compatible más reciente y justificada"); design.md 1.4.4 | 12 |
 | M5b: campos adicionales en la entrada → 422 (`extra=forbid`) y configuración inválida → 503 | Decisión de implementación (minimización: un nombre o id enviado por error no se procesa); design.md 1.4.5 | 13 |
+| **ADR-0014:** JWT HS256 propio (PyJWT) solo para médicos y pacientes; claims `sub`, `rol`, `id_rol`, `iat`, `exp`, `jti`; 5 h sin refresh; cierre de sesión solo en el teléfono; `Authorization: Bearer`; `JWT_SECRET` sin valor por defecto (≥ 32 caracteres); `AUTH_REQUIRED=false` por defecto; 401 sin token o con token inválido, 403 con otro rol, otro dueño o recurso inexistente | Decisiones del usuario en la Fase 0 (recomendaciones del plan). Se aparta de la preferencia de RT-01 por simplicidad | 33 |
+| Autorización por rol y propiedad con `paciente.id_medico`, sin usar las tablas de permisos finos; `datosGlucosa` y `registrarAlerta` también para el médico; `registrar/glucosa` y `responder/alerta` comprueban que el paciente o la alerta sean del médico; `POST /api/paciente/pdf` exige token de médico o paciente | Decisión del usuario (Fase 0): la app del médico usa esos endpoints (TASK-067) y sin la comprobación un médico obtendría el riesgo de cualquier paciente | 33 |
 | **ML-D8:** solo el backend llama al servicio de ML (`backend/ml_service/`, destino) por red interna; ni público ni llamado por la app. La autenticación entre servicios es una Open Question | Decisión del equipo; opción "red interna + Open Question" elegida por el usuario | 8 |
 
 ---
@@ -172,7 +179,8 @@ Pendientes del backend de negocio (`backend/app/`) encontrados al conectar la ap
 Things still to be resolved. Move to design.md once decided.
 
 - [ ] **Decisión abierta (riesgo ML en pantalla):** sin el motivo ni los supuestos en pantalla, el médico no ve las limitaciones del cálculo (duración de la diabetes estimada, comorbilidades no capturadas, sin HbA1c, y por qué no hay valor cuando no se calculó). Decidir con el equipo si se restituyen (los textos y el lector ya existen en `riesgoMl.ts`). Hasta entonces, la etiqueta de accesibilidad del bloque aún incluye el motivo.
-- [ ] ¿Qué esquema de autenticación se usará (JWT, sesiones con Supabase Auth, OAuth)?
+- [x] ¿Qué esquema de autenticación se usará (JWT, sesiones con Supabase Auth, OAuth)? → JWT HS256 para médicos y pacientes (ADR-0014)
+- [ ] Tablas de permisos finos (`usuario_rol`, `rol_permiso`, `permiso`, `roles`) existentes sin uso: ¿se adoptan al incluir al administrador o se retiran?
 - [x] ¿El modelo de ML ya está entrenado o se entrena como parte de este proyecto? → Resuelta en design.md 1.4.0 (se entrena aquí; Regresión Logística con SMOTE-NC, ADR-0007)
 - [ ] Perfil clínico del ML sin lugar en Data Models (género, edad, BMI, duración, medicación, comorbilidades, HbA1c): ¿dónde se capturan? **Bloquea TASK-017, no el servicio de ML.** Opciones, sin resolver (detalle en design.md § Open Questions):
   1. Ampliar T_Paciente.
@@ -180,7 +188,7 @@ Things still to be resolved. Move to design.md once decided.
   3. Instantánea del perfil por predicción (complementaria).
   4. No persistir: la app lo envía con cada lectura.
 - [ ] Despliegue en Azure de las imágenes: App Service o Container Apps, registro de imágenes, ingreso interno del ML sin IP pública, secretos (Key Vault) e IP del ingress para `FORWARDED_ALLOW_IPS` (TASK-002 y TASK-002b)
-- [ ] Autenticación del backend de negocio: hoy hay login con OTP por correo, sin token y sin endpoints autenticados (RB-01); decidir el esquema (RT-01) e implementarlo (TASK-014)
+- [ ] Autenticación del backend de negocio: esquema decidido (ADR-0014); implementación en TASK-014a a 014d. El administrador queda fuera (RB-07)
 - [ ] Alcance de `seguimiento_embarazo`: el backend lo implementa y no está en requirements.md, design.md ni tasks.md
 - [ ] Reconciliar rutas y esquema reales del backend con design.md (TASK-029)
 - [ ] CORS del backend: `allow_origins` con `"*"` y credenciales (RB-02)
@@ -202,7 +210,7 @@ a formal design.md update.
 
 | Divergencia | Motivo | Se cierra cuando |
 |---|---|---|
-| Servicio NLP sin autenticación hasta TASK-014 | design.md § API indica Auth = Paciente y el servicio está expuesto directamente a la app (ADR-0006), pero el esquema de auth (RT-01) no está decidido. Se usa una dependencia reemplazable con `CHATBOT_REQUIRE_AUTH=false` solo en desarrollo, con límites de longitud y tasa, y sin despliegue público | TASK-014 implementada y el servicio NLP validando localmente el token de sesión |
+| ~~Servicio NLP sin autenticación hasta TASK-014~~ **Cerrada en código (TASK-014d, 2026-12-10)**; queda activar `CHATBOT_REQUIRE_AUTH=true` en la VM | design.md § API indica Auth = Paciente y el servicio está expuesto directamente a la app (ADR-0006), pero el esquema de auth (RT-01) no está decidido. Se usa una dependencia reemplazable con `CHATBOT_REQUIRE_AUTH=false` solo en desarrollo, con límites de longitud y tasa, y sin despliegue público | TASK-014d implementada (ADR-0014: JWT HS256 con `JWT_SECRET` propio del servicio) y `CHATBOT_REQUIRE_AUTH=true` en la VM |
 
 ---
 

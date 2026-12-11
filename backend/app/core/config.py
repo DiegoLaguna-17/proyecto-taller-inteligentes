@@ -31,11 +31,24 @@ def _float_env(nombre: str, defecto: float) -> float:
         return defecto
 
 
+def _int_env(nombre: str, defecto: int) -> int:
+    try:
+        n = int(os.getenv(nombre, ""))
+        return n if n > 0 else defecto
+    except ValueError:
+        return defecto
+
+
 class Settings(BaseSettings):
     SUPABASE_URL: str = os.getenv("SUPABASE_URL", "")
     SUPABASE_KEY: str = os.getenv("SUPABASE_KEY", "")
-    JWT_SECRET: str = os.getenv("JWT_SECRET", "secret-key")
+    # Token de sesión de médicos y pacientes (ADR-0014). JWT_SECRET no tiene valor por defecto: sin un secreto de al
+    # menos 32 caracteres no se emiten tokens, y con AUTH_REQUIRED=true el backend no arranca (core/auth_jwt.py).
+    JWT_SECRET: str = os.getenv("JWT_SECRET", "")
     JWT_ALGORITHM: str = os.getenv("JWT_ALGORITHM", "HS256")
+    JWT_EXPIRE_MINUTES: int = _int_env("JWT_EXPIRE_MINUTES", 300)
+    # Apagado por defecto: el backend emite el token pero no lo exige, para no dejar sin acceso a la app ya instalada.
+    AUTH_REQUIRED: bool = _bool_env("AUTH_REQUIRED", False)
     PORT: int = int(os.getenv("PORT", "3000"))
     EMAIL_USER: str = os.getenv("EMAIL_USER", "")
     EMAIL_PASS: str = os.getenv("EMAIL_PASS", "")

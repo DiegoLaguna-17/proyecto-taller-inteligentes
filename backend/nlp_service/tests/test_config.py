@@ -17,7 +17,8 @@ def test_valores_por_defecto():
 
     assert settings.nlp_timeout_seconds == config.DEFAULT_TIMEOUT_SECONDS
     assert settings.nlp_enforce_disclaimer is True
-    assert settings.chatbot_require_auth is True
+    assert settings.chatbot_require_auth is False  # por defecto desde TASK-014d (ADR-0014)
+    assert settings.jwt_secret is None
     assert settings.chatbot_max_input_chars == config.DEFAULT_MAX_INPUT_CHARS
     assert settings.chatbot_rate_limit_per_minute == config.DEFAULT_RATE_LIMIT_PER_MINUTE
 

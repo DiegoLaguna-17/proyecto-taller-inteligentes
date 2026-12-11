@@ -12,6 +12,8 @@ const MENSAJE_NO_DISPONIBLE = 'El asistente no está disponible en este momento.
 /**
  * POST {NLP}/api/chatbot/consulta. El contrato solo acepta {texto}: no se envía ningún dato del
  * usuario ni contexto clínico. Devuelve la respuesta completa (el servicio añade el aviso médico).
+ * Con sesión de médico o paciente, http.ts añade Authorization: Bearer (TASK-014d); un 401 con token cierra la
+ * sesión y un 403 muestra «No tienes permiso para esta acción.», como en el backend.
  */
 export async function consultarChatbot(texto: string): Promise<string> {
   if (USE_MOCK) {
@@ -25,7 +27,8 @@ export async function consultarChatbot(texto: string): Promise<string> {
       cuerpo: { texto },
       timeoutMs: TIMEOUT_MS,
       mensajes: {
-        401: 'El asistente requiere iniciar sesión y todavía no está disponible en la app.',
+        // Solo sin token (p. ej. el administrador) con el servicio exigiendo autenticación
+        401: 'El asistente requiere iniciar sesión como médico o paciente.',
         422: `Tu consulta no es válida. Escribe un texto que no esté vacío y tenga como máximo ${LIMITE_CONSULTA} caracteres.`,
         429: 'Hiciste muchas consultas seguidas. Espera un momento e intenta de nuevo.',
         502: MENSAJE_NO_DISPONIBLE,

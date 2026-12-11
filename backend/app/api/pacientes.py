@@ -1,12 +1,15 @@
 import time
 from datetime import datetime, timezone
 from typing import Optional, Any, List
-from fastapi import APIRouter, Request, UploadFile, File, Form
+from fastapi import APIRouter, Depends, Request, UploadFile, File, Form
 from fastapi.responses import JSONResponse
 from app.schemas.pacientes import RegistrarGlucosaBody, ActualizarPacienteBody
 import app.core.supabase as sb
 from app.core.security import hash_password
 from app.core.audit import registrar_auditoria
+from app.core.auth_jwt import (
+    Sesion, solo_paciente, requerir_medico_o_paciente, exigir_mismo_id_rol, exigir_mismo_usuario, exigir_paciente_accesible,
+)
 
 router = APIRouter(prefix="/api/pacientes", tags=["pacientes"])
 
@@ -157,7 +160,9 @@ async def registrar_paciente(
         return JSONResponse(status_code=500, content={"error": str(err)})
 
 @router.get("/perfil/{idPaciente}")
-async def perfil_paciente(idPaciente: str, request: Request):
+async def perfil_paciente(idPaciente: str, request: Request, sesion: Optional[Sesion] = Depends(requerir_medico_o_paciente)):
+    # ADR-0014: rol y propiedad (con AUTH_REQUIRED=false deja pasar)
+    exigir_paciente_accesible(sesion, idPaciente)
     try:
         id_paciente = int(idPaciente)
     except (ValueError, TypeError):
@@ -286,7 +291,9 @@ async def perfil_paciente(idPaciente: str, request: Request):
         return JSONResponse(status_code=500, content={"error": "Error interno del servidor", "code": "INTERNAL_SERVER_ERROR"})
 
 @router.get("/registros/{idPaciente}")
-async def registros_paciente(idPaciente: str, request: Request):
+async def registros_paciente(idPaciente: str, request: Request, sesion: Optional[Sesion] = Depends(requerir_medico_o_paciente)):
+    # ADR-0014: rol y propiedad (con AUTH_REQUIRED=false deja pasar)
+    exigir_paciente_accesible(sesion, idPaciente)
     try:
         id_paciente = int(idPaciente)
     except (ValueError, TypeError):
@@ -362,7 +369,9 @@ async def registros_paciente(idPaciente: str, request: Request):
         return JSONResponse(status_code=500, content={"error": "Error interno del servidor", "code": "INTERNAL_SERVER_ERROR"})
 
 @router.post("/registrarGlucosa")
-async def registrar_glucosa(req_body: RegistrarGlucosaBody, request: Request):
+async def registrar_glucosa(req_body: RegistrarGlucosaBody, request: Request, sesion: Optional[Sesion] = Depends(solo_paciente)):
+    # ADR-0014: rol y propiedad (con AUTH_REQUIRED=false deja pasar)
+    exigir_mismo_id_rol(sesion, req_body.id_paciente)
     if (
         not req_body.fecha
         or not req_body.hora
@@ -410,7 +419,9 @@ async def registrar_glucosa(req_body: RegistrarGlucosaBody, request: Request):
         return JSONResponse(status_code=500, content={"error": str(err)})
 
 @router.put("/actualizarPaciente/{id_usuario}")
-async def actualizar_paciente(id_usuario: str, req_body: ActualizarPacienteBody, request: Request):
+async def actualizar_paciente(id_usuario: str, req_body: ActualizarPacienteBody, request: Request, sesion: Optional[Sesion] = Depends(solo_paciente)):
+    # ADR-0014: rol y propiedad (con AUTH_REQUIRED=false deja pasar)
+    exigir_mismo_usuario(sesion, id_usuario)
     try:
         id_usr = int(id_usuario)
     except (ValueError, TypeError):
@@ -485,7 +496,9 @@ async def actualizar_paciente(id_usuario: str, req_body: ActualizarPacienteBody,
         return JSONResponse(status_code=500, content={"error": "Error al actualizar paciente", "details": str(err)})
 
 @router.get("/obtenerDatosEmbarazo/{id_paciente}")
-async def obtener_semanas_embarazo_actual(id_paciente: str):
+async def obtener_semanas_embarazo_actual(id_paciente: str, sesion: Optional[Sesion] = Depends(solo_paciente)):
+    # ADR-0014: rol y propiedad (con AUTH_REQUIRED=false deja pasar)
+    exigir_mismo_id_rol(sesion, id_paciente)
     try:
         res_pac = sb.supabase.from_("paciente").select("embarazo").eq("id_paciente", id_paciente).single().execute()
         if not res_pac.data:

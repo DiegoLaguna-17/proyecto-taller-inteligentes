@@ -205,7 +205,7 @@ def test_504_timeout_del_proveedor(entorno_dev, cliente_http, caplog):
     assert_sin_texto(respuesta, caplog)
 
 
-def test_401_con_auth_requerida_sin_implementar(cliente_http, monkeypatch, caplog):
+def test_401_con_auth_requerida_y_token_invalido(cliente_http, monkeypatch, caplog):
     caplog.set_level(logging.DEBUG)
     monkeypatch.setenv("NLP_PROVIDER", "fake")
     monkeypatch.setenv("CHATBOT_REQUIRE_AUTH", "true")
@@ -218,10 +218,11 @@ def test_401_con_auth_requerida_sin_implementar(cliente_http, monkeypatch, caplo
     assert_sin_texto(respuesta, caplog)
 
 
-def test_401_es_el_valor_por_defecto(cliente_http, monkeypatch):
+def test_por_defecto_no_se_exige_token(cliente_http, monkeypatch):
+    # CHATBOT_REQUIRE_AUTH es false por defecto desde TASK-014d (ADR-0014)
     monkeypatch.setenv("NLP_PROVIDER", "fake")
 
-    assert cliente_http.post(URL, json={"texto": TEXTO}).status_code == 401
+    assert cliente_http.post(URL, json={"texto": TEXTO}).status_code == 200
 
 
 def test_auth_se_evalua_antes_que_la_entrada(cliente_http, monkeypatch):

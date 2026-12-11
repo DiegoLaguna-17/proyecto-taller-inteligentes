@@ -1,12 +1,15 @@
 import time
 from datetime import datetime
 from typing import Optional, Any, List
-from fastapi import APIRouter, Request, UploadFile, File, Form
+from fastapi import APIRouter, Depends, Request, UploadFile, File, Form
 from fastapi.responses import JSONResponse
 from app.schemas.medicos import ResponderAlertaBody, RegistrarGlucosaMedicoBody
 import app.core.supabase as sb
 from app.core.security import hash_password
 from app.core.audit import registrar_auditoria
+from app.core.auth_jwt import (
+    Sesion, solo_medico, exigir_mismo_id_rol, exigir_mismo_usuario, exigir_paciente_accesible, exigir_alerta_del_medico,
+)
 from app.core.config import settings
 from app.services.ml_client import calcular_riesgo_ml
 
@@ -113,7 +116,9 @@ async def ver_medicos():
         return JSONResponse(status_code=500, content={"error": str(err)})
 
 @router.get("/perfil/{idUsuario}")
-async def perfil_medico(idUsuario: str, request: Request):
+async def perfil_medico(idUsuario: str, request: Request, sesion: Optional[Sesion] = Depends(solo_medico)):
+    # ADR-0014: rol y propiedad (con AUTH_REQUIRED=false deja pasar)
+    exigir_mismo_usuario(sesion, idUsuario)
     try:
         id_usuario = int(idUsuario)
     except (ValueError, TypeError):
@@ -169,7 +174,9 @@ async def perfil_medico(idUsuario: str, request: Request):
         return JSONResponse(status_code=500, content={"error": "Error interno del servidor", "code": "INTERNAL_SERVER_ERROR"})
 
 @router.get("/misPacientes/{idMedico}")
-async def ver_pacientes(idMedico: str, request: Request):
+async def ver_pacientes(idMedico: str, request: Request, sesion: Optional[Sesion] = Depends(solo_medico)):
+    # ADR-0014: rol y propiedad (con AUTH_REQUIRED=false deja pasar)
+    exigir_mismo_id_rol(sesion, idMedico)
     try:
         id_medico = int(idMedico)
     except (ValueError, TypeError):
@@ -269,7 +276,9 @@ async def ver_pacientes(idMedico: str, request: Request):
         return JSONResponse(status_code=500, content={"error": "Error interno del servidor", "code": "INTERNAL_SERVER_ERROR"})
 
 @router.get("/alertasActivas/{idMedico}")
-async def alertas_activas(idMedico: str, request: Request):
+async def alertas_activas(idMedico: str, request: Request, sesion: Optional[Sesion] = Depends(solo_medico)):
+    # ADR-0014: rol y propiedad (con AUTH_REQUIRED=false deja pasar)
+    exigir_mismo_id_rol(sesion, idMedico)
     try:
         id_medico = int(idMedico)
     except (ValueError, TypeError):
@@ -327,7 +336,9 @@ async def alertas_activas(idMedico: str, request: Request):
         return JSONResponse(status_code=500, content={"error": "Error interno del servidor", "code": "INTERNAL_SERVER_ERROR"})
 
 @router.get("/alertasResueltas/{idMedico}")
-async def alertas_resueltas(idMedico: str, request: Request):
+async def alertas_resueltas(idMedico: str, request: Request, sesion: Optional[Sesion] = Depends(solo_medico)):
+    # ADR-0014: rol y propiedad (con AUTH_REQUIRED=false deja pasar)
+    exigir_mismo_id_rol(sesion, idMedico)
     try:
         id_medico = int(idMedico)
     except (ValueError, TypeError):
@@ -395,7 +406,10 @@ async def alertas_resueltas(idMedico: str, request: Request):
         return JSONResponse(status_code=500, content={"error": "Error interno del servidor", "code": "INTERNAL_SERVER_ERROR"})
 
 @router.post("/responder/alerta")
-async def retroalimentacion_alerta(req_body: ResponderAlertaBody, request: Request):
+async def retroalimentacion_alerta(req_body: ResponderAlertaBody, request: Request, sesion: Optional[Sesion] = Depends(solo_medico)):
+    # ADR-0014: rol y propiedad (con AUTH_REQUIRED=false deja pasar)
+    exigir_mismo_id_rol(sesion, req_body.id_medico)
+    exigir_alerta_del_medico(sesion, req_body.alertas_id_alerta)
     if (
         not req_body.id_medico
         or not req_body.fecha_registro
@@ -427,7 +441,10 @@ async def retroalimentacion_alerta(req_body: ResponderAlertaBody, request: Reque
         return JSONResponse(status_code=500, content={"error": str(err)})
 
 @router.post("/registrar/glucosa")
-async def registrar_glucosa_medico(req_body: RegistrarGlucosaMedicoBody, request: Request):
+async def registrar_glucosa_medico(req_body: RegistrarGlucosaMedicoBody, request: Request, sesion: Optional[Sesion] = Depends(solo_medico)):
+    # ADR-0014: rol y propiedad (con AUTH_REQUIRED=false deja pasar)
+    exigir_mismo_id_rol(sesion, req_body.id_medico)
+    exigir_paciente_accesible(sesion, req_body.id_paciente)
     if (
         not req_body.fecha
         or not req_body.hora
@@ -484,8 +501,11 @@ async def actualizar_medico(
     telefono: Optional[str] = Form(None),
     correo: Optional[str] = Form(None),
     departamento: Optional[str] = Form(None),
-    carnet: Optional[UploadFile] = File(None)
+    carnet: Optional[UploadFile] = File(None),
+    sesion: Optional[Sesion] = Depends(solo_medico),
 ):
+    # ADR-0014: rol y propiedad (con AUTH_REQUIRED=false deja pasar)
+    exigir_mismo_id_rol(sesion, id_medico)
     try:
         res_med = sb.supabase.from_("medico").select("id_usuario").eq("id_medico", id_medico).single().execute()
         if not res_med.data:

@@ -1,11 +1,13 @@
 from typing import Dict, Any
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Depends, Response
 from fastapi.responses import JSONResponse
 from app.services.pdf_service import PdfService
+from app.core.auth_jwt import requerir_medico_o_paciente
 
 router = APIRouter(prefix="/api", tags=["pdf"])
 
-@router.post("/paciente/pdf")
+# ADR-0014: solo rol médico o paciente (el cuerpo no se liga a un id guardado)
+@router.post("/paciente/pdf", dependencies=[Depends(requerir_medico_o_paciente)])
 async def generate_patient_pdf(paciente: Dict[str, Any]):
     if not paciente:
         return JSONResponse(status_code=400, content={"error": "Debes enviar el objeto paciente"})

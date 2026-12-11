@@ -109,6 +109,36 @@ En el celular `localhost` es el propio celular. Pon la **IP local de la PC** que
 3. Inicia sesión con una cuenta real: correo y contraseña → te llega un **código de 6 dígitos por correo** → ingrésalo. (El backend envía el correo con las credenciales de su propio `backend/.env`.)
 4. Sin cuenta o sin Supabase/correo reales, usa el modo simulado.
 
+### 4. Probar en local con el token exigido (`AUTH_REQUIRED=true`)
+
+El backend emite un token JWT a médicos y pacientes al verificar el código (ADR-0014). Por defecto **no lo exige** (`AUTH_REQUIRED=false`), así la app ya instalada sigue funcionando. Para probar en tu PC el comportamiento con el token exigido:
+
+1. **Secreto de prueba solo en tu `backend/.env` local** (está en `.gitignore`; nunca va a git ni se pega en un chat). Si ya hay una línea `JWT_SECRET=`, bórrala y desde la raíz del repositorio ejecuta este comando, que lo genera y lo escribe sin mostrarlo en pantalla:
+   ```
+   python -c "import secrets; open('backend/.env','a',encoding='utf-8').write('\nJWT_SECRET=' + secrets.token_urlsafe(48) + '\n')"
+   ```
+   Comprueba que el archivo sigue ignorado: `git check-ignore backend/.env` debe imprimir la ruta.
+2. En el mismo `backend/.env`, pon `AUTH_REQUIRED=true` (borra la línea anterior si existía).
+3. Recrea el backend para que lea el `.env`: `docker compose up -d --force-recreate backend`. Con `docker compose logs backend` comprueba que arrancó: con `AUTH_REQUIRED=true` y un secreto ausente o de menos de 32 caracteres **no arranca** (el log lo dice, sin mostrar el valor).
+4. Inicia sesión en la app como médico o paciente. Qué cambia según la fase de TASK-014:
+   - **014a (emisión):** `verify-otp` devuelve además `token` y `expires_in`; ninguna ruta lo exige todavía.
+   - **014b (rutas):** las rutas de médico y paciente responden 401 sin token y 403 con el token de otro rol o de otro dueño. Hasta que la app envíe el token (014c), con `AUTH_REQUIRED=true` esas pantallas mostrarán error.
+   - **014c (app):** la app guarda el token y lo envía; si vence o el servidor lo rechaza, vuelve al login.
+   - El administrador no recibe token y sus pantallas no cambian.
+5. Para volver al comportamiento normal: `AUTH_REQUIRED=false` en `backend/.env` y otra vez `docker compose up -d --force-recreate backend`.
+
+Las pruebas automáticas (`npm test` y `docker compose --profile pruebas run --rm --build backend_test`) no necesitan este secreto: usan uno propio de prueba.
+
+### Sesión con token (ADR-0014)
+
+- **Médico y paciente** reciben un token al verificar el código. La app lo guarda en el almacenamiento seguro junto a la sesión y lo envía como `Authorization: Bearer` **solo** al backend de negocio (`EXPO_PUBLIC_API_URL`, también en los envíos con archivos) y al chatbot (`EXPO_PUBLIC_NLP_URL`). Nunca va a otra dirección y nunca se escribe en los logs. Un 401 del chatbot con token cierra la sesión igual que el del backend, y un 403 muestra «No tienes permiso para esta acción.».
+- Si el backend **no** devuelve token a un médico o paciente (por ejemplo, porque falta `JWT_SECRET`), la app no inicia la sesión y muestra «No se pudo iniciar sesión. Intenta de nuevo más tarde.».
+- Una sesión guardada de médico o paciente **sin token** (de una versión anterior de la app) o **vencida** se descarta al abrir la app: hay que iniciar sesión de nuevo.
+- **401** de una ruta protegida: la app cierra la sesión y vuelve al login con «Tu sesión terminó. Inicia sesión de nuevo.». El 401 del login y del código (credenciales u OTP incorrectos) **no** cierra nada.
+- **403**: «No tienes permiso para esta acción.»; la sesión sigue abierta.
+- El **administrador** inicia sesión como siempre, sin token. El **modo simulado** no usa red ni token.
+- Tras este cambio, `versionCode` en `app.json` pasó de 1 a 2: hay que recompilar el APK con EAS.
+
 ### Qué está conectado y qué queda deshabilitado
 
 | Pantalla / flujo | Estado | Servicio |

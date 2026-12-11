@@ -24,6 +24,7 @@ APP_DIR = BACKEND / "app"
 PAQUETE_DE_IMPORT = {
     "dotenv": "python-dotenv",
     "pydantic_settings": "pydantic-settings",
+    "jwt": "pyjwt",
 }
 LIBRERIAS_DE_ML = ("scikit-learn", "sklearn", "pandas", "numpy", "scipy", "imbalanced-learn", "imblearn", "joblib", "openpyxl")
 
@@ -138,7 +139,7 @@ VARIABLES_CLIENTE_ML = {"ML_ENABLED", "ML_URL", "ML_TIMEOUT", "ML_DURACION_DEFEC
 def test_env_example_declara_las_variables_que_lee_config():
     variables = set(re.findall(r"^([A-Z_]+)=", (BACKEND / ".env.example").read_text(encoding="utf-8"), re.MULTILINE))
     texto_config = (APP_DIR / "core" / "config.py").read_text(encoding="utf-8")
-    leidas = set(re.findall(r'(?:os\.getenv|_bool_env|_float_env)\("([A-Z_]+)"', texto_config))
+    leidas = set(re.findall(r'(?:os\.getenv|_bool_env|_float_env|_int_env)\("([A-Z_]+)"', texto_config))
 
     assert leidas <= variables, f"variables de config.py que faltan en .env.example: {sorted(leidas - variables)}"
     assert VARIABLES_CLIENTE_ML <= variables

@@ -1,7 +1,9 @@
 """
 Límite de tasa en memoria del servicio NLP (CHATBOT_RATE_LIMIT_PER_MINUTE).
 
-Ventana deslizante de 60 s por IP de cliente. Limitaciones aceptadas
+Ventana deslizante de 60 s por usuario cuando la petición trae un token válido
+(el `sub` que devuelve app/auth.py, ADR-0014) y, si no, por IP de cliente.
+Limitaciones aceptadas
 (docs/risks.md, RT-03):
 - El estado vive en la memoria del proceso: NO se comparte entre
   instancias ni entre workers de uvicorn (con N procesos, el límite
@@ -15,10 +17,11 @@ import math
 import threading
 import time
 from collections import deque
-from typing import Callable
+from typing import Callable, Optional
 
 from fastapi import Depends, HTTPException, Request, status
 
+from app.auth import requerir_autenticacion
 from app.config import Settings, obtener_settings
 
 VENTANA_SEGUNDOS = 60.0
@@ -65,8 +68,15 @@ class LimitadorDeTasa:
 limitador = LimitadorDeTasa()
 
 
-def aplicar_limite_de_tasa(request: Request, settings: Settings = Depends(obtener_settings)) -> None:
-    clave = request.client.host if request.client else "desconocido"
+def aplicar_limite_de_tasa(
+    request: Request,
+    settings: Settings = Depends(obtener_settings),
+    usuario: Optional[str] = Depends(requerir_autenticacion),  # FastAPI la resuelve una sola vez por petición
+) -> None:
+    if usuario:
+        clave = f"usuario:{usuario}"
+    else:
+        clave = "ip:" + (request.client.host if request.client else "desconocido")
     espera = limitador.registrar(clave, settings.chatbot_rate_limit_per_minute)
     if espera > 0:
         raise HTTPException(

@@ -128,3 +128,37 @@ def mock_email(monkeypatch):
 @pytest.fixture
 def client(mock_supabase, mock_email):
     return TestClient(app)
+
+
+# ---- Autenticación (ADR-0014) ----
+# Secreto solo de prueba (64 caracteres). Todas las pruebas parten de AUTH_REQUIRED=false, como el valor por defecto,
+# aunque el backend/.env local diga otra cosa.
+SECRETO_DE_PRUEBA = "secreto-de-prueba-solo-para-tests-" + "0123456789" * 3
+
+
+@pytest.fixture(autouse=True)
+def config_auth_de_prueba(monkeypatch):
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "JWT_SECRET", SECRETO_DE_PRUEBA)
+    monkeypatch.setattr(settings, "JWT_ALGORITHM", "HS256")
+    monkeypatch.setattr(settings, "JWT_EXPIRE_MINUTES", 300)
+    monkeypatch.setattr(settings, "AUTH_REQUIRED", False)
+    return settings
+
+
+@pytest.fixture
+def auth_requerida(monkeypatch):
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "AUTH_REQUIRED", True)
+
+
+@pytest.fixture
+def token_de():
+    """token_de("medico", id_usuario, id_rol) -> encabezados con Authorization: Bearer."""
+    from app.core.auth_jwt import crear_token
+
+    def fabricar(rol: str, id_usuario: int, id_rol: int) -> dict:
+        token, _ = crear_token(id_usuario, rol, id_rol)
+        return {"Authorization": f"Bearer {token}"}
+
+    return fabricar

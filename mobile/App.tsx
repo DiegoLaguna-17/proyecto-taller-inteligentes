@@ -29,7 +29,7 @@ import { PerfilPaciente, obtenerPerfil } from './src/services/paciente';
 import { PerfilMedico, PacienteMedico, obtenerPerfilMedico, obtenerPacientesMedico } from './src/services/medico';
 import { iniciales as inicialesDe } from './src/services/medicoVista';
 import { PerfilAdmin, UsuarioAdmin, obtenerPerfilAdmin } from './src/services/administrador';
-import { esRecursoInexistente, mensajeDeError } from './src/services/http';
+import { alTerminarLaSesion, esRecursoInexistente, mensajeDeError, MENSAJE_SESION_TERMINADA } from './src/services/http';
 
 // Screens
 import { InicioSesion } from './src/screens/InicioSesion/InicioSesion';
@@ -128,7 +128,7 @@ export default function App() {
     Manrope_800ExtraBold,
   });
 
-  // Current session state (ids y rol que devuelve POST /api/verify-otp; no hay token)
+  // Current session state (ids, rol y, para médico y paciente, el token de POST /api/verify-otp)
   const [sesion, setSesion] = useState<SesionUsuario | null>(null);
   const [restaurando, setRestaurando] = useState(!USE_MOCK);
   // Perfil real del paciente (solo en memoria; el almacenamiento seguro guarda únicamente ids y rol)
@@ -171,6 +171,16 @@ export default function App() {
       setRestaurando(false);
     });
   }, []);
+
+  // ADR-0014: si el servidor rechaza el token (401), http.ts avisa aquí: se cierra la sesión y se vuelve al login.
+  // Un 403 no cierra la sesión (lo muestra la pantalla que lo recibió).
+  useEffect(() => {
+    alTerminarLaSesion(() => {
+      handleLogout();
+      setAvisoLogin(MENSAJE_SESION_TERMINADA);
+    });
+    return () => alTerminarLaSesion(null);
+  });
 
   // Carga el perfil del paciente tras el login (o al restaurar la sesión). Si falla, queda el nombre genérico.
   const cargarPerfil = (s: SesionUsuario) => {

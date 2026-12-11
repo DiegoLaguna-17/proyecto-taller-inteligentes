@@ -7,6 +7,7 @@ from app.core.security import verify_password, hash_password
 from app.services.otp_service import OtpCacheService
 from app.services.email_service import EmailService, get_otp_template
 from app.core.audit import registrar_auditoria
+from app.core.auth_jwt import campos_de_sesion, exigir_cambio_de_contrasena
 from app.schemas.auth import LoginRequest, VerifyOtpRequest, UpdatePasswordRequest
 
 router = APIRouter(tags=["auth"])
@@ -125,7 +126,9 @@ async def verify_otp(req_body: VerifyOtpRequest, request: Request):
             "id_usuario": id_usuario,
             "rol": rol,
             "id_rol": id_rol,
-            "message": "Login exitoso"
+            "message": "Login exitoso",
+            # ADR-0014: token y expires_in solo para médico y paciente con JWT_SECRET válido; si no, nada cambia
+            **campos_de_sesion(id_usuario, rol, id_rol),
         }
     except Exception as err:
         await registrar_auditoria(request, rol="login", status_code=500, id_usuario=id_usuario)
@@ -134,6 +137,8 @@ async def verify_otp(req_body: VerifyOtpRequest, request: Request):
 
 @router.put("/usuario/{id_usuario}/password")
 async def update_password(id_usuario: int, req_body: UpdatePasswordRequest, request: Request):
+    # ADR-0014: médico o paciente solo con su propio token; administrador sin cambio (RB-07)
+    exigir_cambio_de_contrasena(request, id_usuario)
     contrasena = req_body.contrasena
 
     if not contrasena or len(contrasena) < 6:

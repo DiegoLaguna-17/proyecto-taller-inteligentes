@@ -2,7 +2,7 @@
 
 Servicio FastAPI **independiente** del backend principal (ver `docs/adr/0006-nlp-servicio-independiente.md`): tiene su propio venv, dependencias, configuración y pruebas, y no importa nada del backend. Responde consultas educativas sobre diabetes tipo 2 (REQ-006) inyectando el corpus `app/corpus/reglas_ada_v1.1.txt` en el system prompt de un LLM externo (Gemini, ver `docs/adr/0005-proveedor-llm-chatbot.md`).
 
-Diseño completo: `design.md` § Servicio NLP (chatbot) Design. Estado: `/health` y `POST /api/chatbot/consulta` implementados (TASK-018). La autenticación real llega con TASK-014: hasta entonces, con `CHATBOT_REQUIRE_AUTH=true` el endpoint responde 401, y el servicio **no se despliega públicamente**.
+Diseño completo: `design.md` § Servicio NLP (chatbot) Design. Estado: `/health` y `POST /api/chatbot/consulta` implementados (TASK-018). Autenticación (TASK-014d, ADR-0014): con `CHATBOT_REQUIRE_AUTH=true` el endpoint exige el token de sesión que emite el backend (JWT HS256, roles médico y paciente) y lo verifica por sí mismo con `JWT_SECRET`; por defecto (`false`) no lo exige.
 
 > Todos los comandos se ejecutan **desde `backend/nlp_service/`**. El paquete interno se llama `app`, igual que el del backend: correrlo desde otra carpeta importaría el paquete equivocado.
 
@@ -31,9 +31,12 @@ Copiar `.env.example` a `.env` (en esta carpeta) y completar. El `.env` real nun
 | `NLP_PROVIDER_API_KEY` | Clave del proveedor (obligatoria con `gemini`) | — |
 | `NLP_TIMEOUT_SECONDS` | Timeout de la llamada al proveedor | 30 |
 | `NLP_ENFORCE_DISCLAIMER` | Agregar el descargo médico por código si falta | true |
-| `CHATBOT_REQUIRE_AUTH` | Exigir autenticación; con `true` responde 401 hasta TASK-014. `false` solo en desarrollo | true |
+| `CHATBOT_REQUIRE_AUTH` | Exigir el token de sesión (401 sin token válido). Con `true` el servicio **no arranca** sin un `JWT_SECRET` válido | false |
+| `JWT_SECRET` | Verificación del token: **el mismo valor** que `JWT_SECRET` de `backend/.env`, al menos 32 caracteres (ver abajo) | — |
 | `CHATBOT_MAX_INPUT_CHARS` | Longitud máxima de `texto` (→ 422) | 1000 |
-| `CHATBOT_RATE_LIMIT_PER_MINUTE` | Consultas por minuto por IP (→ 429) | 10 |
+| `CHATBOT_RATE_LIMIT_PER_MINUTE` | Consultas por minuto por usuario con token válido, o por IP sin token (→ 429) | 10 |
+
+**`JWT_SECRET` (ADR-0014).** El servicio no comparte nada con el backend: `JWT_SECRET` va en este `.env` (`backend/nlp_service/.env`) y debe ser **exactamente el mismo valor** que el de `backend/.env`. Son **dos copias que se rotan juntas** (si cambia una, hay que cambiar la otra y recrear los dos servicios). Se copia **a mano** en la VM, sin pasar por git ni por el chat. En el despliegue, primero se copia el valor y **después** se pone `CHATBOT_REQUIRE_AUTH=true` y se recrea el servicio: `docker compose up -d --force-recreate nlp_service`. Con `CHATBOT_REQUIRE_AUTH=false` el servicio arranca sin secreto y avisa en el log (sin mostrar valores).
 
 La temperatura es fija (0.2, constante en `app/service.py`); no se configura por entorno. El tier gratuito de Gemini se usa **solo** con las preguntas sintéticas del Golden Dataset, nunca con datos de pacientes reales (ADR-0005).
 
@@ -58,8 +61,8 @@ Contrato en `design.md` § API: entrada `{"texto": "..."}`, salida 200 `{"respue
 
 | Código | Cuándo |
 |---|---|
-| 401 | `CHATBOT_REQUIRE_AUTH=true` (hasta TASK-014) |
-| 429 | Más de `CHATBOT_RATE_LIMIT_PER_MINUTE` consultas en 60 s desde la misma IP (incluye cabecera `Retry-After`) |
+| 401 | `CHATBOT_REQUIRE_AUTH=true` y sin token, o con un token inválido, vencido, firmado con otro secreto o de otro rol (cabecera `WWW-Authenticate: Bearer`) |
+| 429 | Más de `CHATBOT_RATE_LIMIT_PER_MINUTE` consultas en 60 s del mismo usuario (con token) o de la misma IP (sin token); incluye cabecera `Retry-After` |
 | 422 | `texto` ausente, vacío, no string o más largo que `CHATBOT_MAX_INPUT_CHARS`; JSON malformado o cuerpo no UTF-8 |
 | 503 | Proveedor no configurado o configuración inválida |
 | 502 | Fallo del proveedor o respuesta vacía |

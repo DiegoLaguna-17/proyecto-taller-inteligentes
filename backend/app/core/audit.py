@@ -18,6 +18,11 @@ async def registrar_auditoria(
         method = request.method
         client_host = request.client.host if request.client else "127.0.0.1"
 
+        # ADR-0014: con un token válido, la identidad sale del token y no de la ruta o del cuerpo
+        sesion = getattr(request.state, "sesion", None)
+        if sesion is not None:
+            id_usuario, id_rol, rol = sesion.id_usuario, sesion.id_rol, sesion.rol
+
         if not id_usuario:
             id_usuario = (
                 request.path_params.get("id_usuario")

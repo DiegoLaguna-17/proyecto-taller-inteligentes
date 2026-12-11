@@ -1,10 +1,11 @@
 from datetime import datetime
 from typing import Optional, Any
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from app.schemas.registro import RegistrarAlertaRequest
 import app.core.supabase as sb
 from app.core.audit import registrar_auditoria
+from app.core.auth_jwt import Sesion, requerir_medico_o_paciente, exigir_paciente_accesible, exigir_registro_accesible
 from app.services.email_service import EmailService, get_hipo_template, get_hiper_template
 
 router = APIRouter(prefix="/api/registro", tags=["registro"])
@@ -24,7 +25,9 @@ def calcular_edad(fecha_nacimiento: Optional[str]) -> Optional[int]:
         return None
 
 @router.get("/datosGlucosa/{idUsuario}")
-async def datos_para_glucosa(idUsuario: str, request: Request):
+async def datos_para_glucosa(idUsuario: str, request: Request, sesion: Optional[Sesion] = Depends(requerir_medico_o_paciente)):
+    # ADR-0014: rol y propiedad (con AUTH_REQUIRED=false deja pasar)
+    exigir_paciente_accesible(sesion, idUsuario)  # el parámetro es el id del paciente
     try:
         id_paciente = int(idUsuario)
     except (ValueError, TypeError):
@@ -80,7 +83,9 @@ async def datos_para_glucosa(idUsuario: str, request: Request):
         )
 
 @router.post("/registrarAlerta")
-async def registrar_alerta(req_body: RegistrarAlertaRequest, request: Request):
+async def registrar_alerta(req_body: RegistrarAlertaRequest, request: Request, sesion: Optional[Sesion] = Depends(requerir_medico_o_paciente)):
+    # ADR-0014: rol y propiedad (con AUTH_REQUIRED=false deja pasar)
+    exigir_registro_accesible(sesion, req_body.id_registro, req_body.id_medico)
     id_tipo_alerta = req_body.id_tipo_alerta
     id_registro = req_body.id_registro
     id_medico = req_body.id_medico

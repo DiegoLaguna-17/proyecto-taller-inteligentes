@@ -17,12 +17,12 @@ from app.errors import ConfiguracionInvalida, ProveedorNoConfigurado
 
 PROVEEDORES_SOPORTADOS = ("gemini", "fake")
 
-# Valores por defecto de las variables que no son secretas. Las de
-# seguridad son conservadoras: auth exigida salvo que se desactive
-# explícitamente en desarrollo (D3).
+# Valores por defecto de las variables que no son secretas.
+# CHATBOT_REQUIRE_AUTH es false por defecto desde TASK-014d (ADR-0014, decisión del usuario): igual que AUTH_REQUIRED
+# del backend, el servicio arranca siempre y el token se exige poniendo true en el .env del despliegue.
 DEFAULT_TIMEOUT_SECONDS = 30.0
 DEFAULT_ENFORCE_DISCLAIMER = True
-DEFAULT_REQUIRE_AUTH = True
+DEFAULT_REQUIRE_AUTH = False
 DEFAULT_MAX_INPUT_CHARS = 1000
 DEFAULT_RATE_LIMIT_PER_MINUTE = 10
 
@@ -41,6 +41,8 @@ class Settings:
     chatbot_require_auth: bool
     chatbot_max_input_chars: int
     chatbot_rate_limit_per_minute: int
+    # Mismo valor que JWT_SECRET de backend/.env (ADR-0014). repr=False: nunca aparece al imprimir Settings.
+    jwt_secret: Optional[str] = field(default=None, repr=False)
 
 
 def _leer(entorno: Mapping[str, str], variable: str) -> Optional[str]:
@@ -97,6 +99,7 @@ def load_settings(entorno: Optional[Mapping[str, str]] = None) -> Settings:
         chatbot_rate_limit_per_minute=_leer_positivo(
             entorno, "CHATBOT_RATE_LIMIT_PER_MINUTE", DEFAULT_RATE_LIMIT_PER_MINUTE, int
         ),
+        jwt_secret=_leer(entorno, "JWT_SECRET"),
     )
 
 

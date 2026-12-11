@@ -1,5 +1,5 @@
 # design.md
-> GlucoTracker — Version 1.15.1 — 2026-11-03
+> GlucoTracker — Version 1.20.0 — 2026-12-04
 
 ## Architecture Overview
 El backend principal es un monolito modular en FastAPI (ver ADR-0001). Centraliza la lógica de negocio: auth, registros, la **clasificación ADA** Normal/Hipo/Hiper de cada lectura y las alertas al médico. Hay dos servicios independientes:
@@ -64,6 +64,7 @@ Las decisiones técnicas críticas del proyecto han sido formalizadas y justific
 12. **ADR-0011:** [Integración del backend con el servicio de ML](docs/adr/0011-integracion-backend-ml.md) (disparo en el registro del médico, `riesgo_ml` aditivo, regla tipo 2, supuestos y duración por defecto)
 13. **ADR-0012:** [Monitoreo con Prometheus y Grafana](docs/adr/0012-monitoreo-prometheus-grafana.md) (`/metrics` en cada servicio, sondeo de `/health`, dashboards y alertas como código; Docker Compose aparte; sin Alertmanager)
 14. **ADR-0013:** [CI/CD con GitHub Actions](docs/adr/0013-ci-cd-github-actions.md) (pruebas de los tres servicios y de la app en cada push y PR a `main`; despliegue por SSH a la VM de Azure solo si pasan; secretos en GitHub, `.env` solo en la VM)
+15. **ADR-0014:** [Autenticación con JWT para médicos y pacientes](docs/adr/0014-autenticacion-jwt.md) (HS256 con `JWT_SECRET`, 5 horas sin renovación, `Authorization: Bearer`, autorización por rol y propiedad, bandera `AUTH_REQUIRED`; el administrador queda fuera, RB-07)
 
 ## Data Models
 
@@ -172,7 +173,7 @@ Las decisiones técnicas críticas del proyecto han sido formalizadas y justific
 | GET | /pacientes/{id}/reporte-pdf | Médico | REQ-008 | Genera y descarga reporte clínico en PDF |
 
 ### Estado real del backend de negocio (fusión con `adriang-backend`, 2026-10-25)
-El backend de negocio (`backend/app/`) ya tiene implementados los routers de la tabla siguiente (código de Adrian; 74 pruebas con Supabase simulado). **Sus rutas no son las de la tabla de arriba**, que sigue siendo el contrato objetivo, y hoy **no exigen autenticación**: `POST /api/login` verifica la contraseña y envía un OTP por correo (`POST /api/verify-otp`), pero no emite ningún token y ningún endpoint lo comprueba (los ajustes `JWT_*` de `core/config.py` no se usan). La convergencia con el contrato objetivo (TASK-014 a TASK-016, 019, 020 y TASK-029) está pendiente.
+El backend de negocio (`backend/app/`) ya tiene implementados los routers de la tabla siguiente (código de Adrian; 74 pruebas con Supabase simulado). **Sus rutas no son las de la tabla de arriba**, que sigue siendo el contrato objetivo, y hoy **no exigen autenticación**: `POST /api/login` verifica la contraseña y envía un OTP por correo (`POST /api/verify-otp`), pero no emite ningún token y ningún endpoint lo comprueba (los ajustes `JWT_*` de `core/config.py` no se usan). La convergencia con el contrato objetivo (TASK-014 a TASK-016, 019, 020 y TASK-029) está pendiente. La autenticación con token para médicos y pacientes se especifica en § Autenticación y autorización (ADR-0014, TASK-014a a TASK-014d) y conserva estas rutas.
 
 | Router | Prefijo | Qué expone (resumen) |
 |---|---|---|
@@ -185,6 +186,53 @@ El backend de negocio (`backend/app/`) ya tiene implementados los routers de la 
 | pdf | `/api` | `POST /paciente/pdf` |
 
 El backend **no** expone `POST /api/riesgo/hipoglucemia` (vive solo en el servicio de ML), **no** contiene la clasificación ADA (TASK-012a) y **todavía no llama** al servicio de ML (TASK-017).
+
+### Autenticación y autorización (ADR-0014, TASK-014a a TASK-014d)
+Etapa A del plan de seguridad (`docs/plan-seguridad.md`): token JWT **solo para los roles `medico` y `paciente`**. El administrador no recibe token y sus endpoints no cambian (RB-07). Decisión, alternativas y hallazgos del Supabase real en [ADR-0014](docs/adr/0014-autenticacion-jwt.md).
+
+**Token.** HS256 (PyJWT, versión exacta en `backend/requirements.txt`), firmado con `JWT_SECRET` (sin valor por defecto; al menos 32 caracteres). Claims: `sub` (id_usuario, texto), `rol`, `id_rol` (id del médico o del paciente), `iat`, `exp`, `jti`; **sin correo, nombre ni datos clínicos**. Duración `JWT_EXPIRE_MINUTES` (300 por defecto), sin refresh token. Al verificar se exigen HS256 (se rechazan `none` y los demás algoritmos), la firma, `exp`, un `rol` válido y `sub` e `id_rol` presentes.
+
+**Emisión.** `POST /api/verify-otp` añade `token` y `expires_in` (segundos) para `medico` y `paciente`; para `administrador` responde exactamente igual que antes. Sin `JWT_SECRET` válido y con `AUTH_REQUIRED=false`, el backend arranca igual y `verify-otp` responde exactamente como antes, sin token y sin error (al arrancar registra un aviso sin el valor). Tampoco emite token si el `id_rol` no es un id válido (hoy `verify-otp` devuelve `0` cuando no encuentra la fila del médico o del paciente). La comprobación del secreto ocurre al arrancar la aplicación (`lifespan` de FastAPI).
+
+**Configuración del backend** (`core/config.py`, `backend/.env.example`; solo nombres): `JWT_SECRET`, `JWT_ALGORITHM` (solo admite `HS256`), `JWT_EXPIRE_MINUTES` (300) y `AUTH_REQUIRED` (`false` por defecto). Con `AUTH_REQUIRED=true` y un secreto ausente o corto, el backend no arranca.
+
+**Módulo `backend/app/core/auth_jwt.py`.** `crear_token(id_usuario, rol, id_rol)`, `decodificar_token(token)` y las dependencias de FastAPI: `usuario_actual` (lee `Authorization: Bearer`), `requerir_rol(...)`, `requerir_medico_o_paciente` y verificadores de propiedad (mismo `id_rol`, mismo `id_usuario`, médico del paciente, propietario de un registro o de una alerta). Con `AUTH_REQUIRED=false`, las dependencias dejan pasar como antes (aunque falte el token o sea inválido); si llega un token válido, la auditoría lo usa.
+
+**Matriz de endpoints.** La relación médico–paciente es `paciente.id_medico`; una alerta llega a su paciente por `alertas.id_registro` → `registro_glucosa.id_paciente`.
+
+| Grupo | Endpoints | Regla |
+|---|---|---|
+| Públicos | `POST /api/login`, `POST /api/verify-otp`, `POST /api/medicos/registrar`, `POST /api/pacientes/registrarPaciente`, `GET /api/medicos/ver`, `GET /api/general/{momentos, niveles, enfermedades, tratamientos, especialidades}`, `GET /health`, `GET /metrics` | Sin token, sin cambio |
+| Solo médico, id propio | `GET /api/medicos/perfil/{idUsuario}` (= `sub`); `misPacientes/{idMedico}`, `alertasActivas/{idMedico}`, `alertasResueltas/{idMedico}`, `PUT actualizar/{id_medico}` (= `id_rol`) | `rol = medico` y el id igual al propio |
+| Solo médico, con propiedad | `POST /api/medicos/registrar/glucosa` | `id_medico` del cuerpo = `id_rol` y el paciente del cuerpo es suyo |
+| | `POST /api/medicos/responder/alerta` | `id_medico` del cuerpo = `id_rol` y la alerta es de un paciente suyo |
+| Solo paciente, id propio | `POST /api/pacientes/registrarGlucosa` (`id_paciente` del cuerpo = `id_rol`), `PUT actualizarPaciente/{id_usuario}` (= `sub`), `GET obtenerDatosEmbarazo/{id_paciente}` (= `id_rol`) | `rol = paciente` y el id igual al propio |
+| Médico o paciente | `GET /api/pacientes/perfil/{idPaciente}`, `GET /api/pacientes/registros/{idPaciente}`, `GET /api/registro/datosGlucosa/{idUsuario}` (el parámetro es el id del paciente) | Paciente: solo el suyo. Médico: solo pacientes asignados |
+| | `POST /api/registro/registrarAlerta` | El registro es del paciente propio (paciente) o de uno asignado (médico), y el `id_medico` del cuerpo es el médico asignado a ese paciente |
+| | `POST /api/paciente/pdf` | Solo rol médico o paciente (el cuerpo no se liga a un id guardado) |
+| Cambio de contraseña | `PUT /usuario/{id_usuario}/password` | Médico o paciente: token con ese mismo `sub`. Administrador: sin cambio |
+| Administración (fuera de alcance) | `/api/administradores/*`, `GET /api/general/auditoria` | Sin cambio (RB-07) |
+
+Cambio respecto de `docs/plan-seguridad.md` § 4 (decidido en la Fase 0): `datosGlucosa` y `registrarAlerta` pasan de «solo paciente» a «médico o paciente», porque la app del médico los usa al registrar una glucosa (TASK-067); y `registrar/glucosa` y `responder/alerta` comprueban además que el paciente o la alerta sean del médico. **No se usan** las tablas de permisos finos (`usuario_rol`, `rol_permiso`, `permiso`, `roles`), que existen en Supabase pero el código no consulta.
+
+**Respuestas.** Sin token o con token inválido o vencido: **401** `{"error": "Tu sesión no es válida o terminó. Inicia sesión de nuevo."}` con `WWW-Authenticate: Bearer`. Token válido de otro rol o de otro dueño, o recurso inexistente (o fallo de la base: el log registra solo la clase de la excepción y la plantilla de la ruta, nunca su mensaje ni ids) en una comprobación de propiedad: **403** `{"error": "No tienes permiso para esta acción."}`. Los contratos de éxito no cambian.
+
+**Auditoría.** `registrar_auditoria` toma `id_usuario`, `rol` e `id_rol` del token cuando existe; nunca registra el token.
+
+**App móvil (TASK-014c).**
+- **Sesión:** `SesionUsuario` suma `token` y `expira` (fecha en ms, calculada con `expires_in`). `auth.ts` tiene la validación pura `esSesionValida` (sin dependencias nativas, para probarla con `node --test`; `sesion.ts` la reexporta): para `medico` y `paciente` **una sesión sin token con forma de JWT es inválida**; para `admin` no hay token y sigue siendo válida. `sesion.ts` guarda la sesión en `expo-secure-store` y `leerSesion` descarta la sesión vencida (vuelve al login).
+- **Login:** `verificarOtp` lee `token` y `expires_in`. Si el rol es médico o paciente y la respuesta no trae token (p. ej. el backend no lo emite por falta de `JWT_SECRET`), no crea la sesión y muestra «No se pudo iniciar sesión. Intenta de nuevo más tarde.».
+- **Encabezado:** `http.ts` guarda en memoria el token **y las URL base a las que pertenece** (`fijarTokenSesion`, lo llama `sesion.ts` al guardar, leer o borrar con `API_BASE_URL` y, desde TASK-014d, `NLP_API_BASE_URL`). `Authorization: Bearer` se añade solo si la base de la petición es una de esas, por `fetch` y por `XMLHttpRequest`; nunca a otro origen. Sin sesión, o con el administrador, no hay encabezado. El 401 y el 403 del chatbot con token se tratan igual que los del backend (sesión terminada; sin permiso, sin cerrar la sesión).
+- **Errores:** un 401 de una petición que llevaba el token (salvo `POST /api/login` y `POST /api/verify-otp`, donde 401 significa credenciales u OTP incorrectos) borra el token, avisa a `App.tsx` (`alTerminarLaSesion`), que cierra la sesión y vuelve al login con «Tu sesión terminó. Inicia sesión de nuevo.». Un 403 de una petición con token muestra «No tienes permiso para esta acción.» y **no** cierra la sesión. Los textos técnicos del servidor siguen sin mostrarse.
+- El modo simulado no usa red ni token. `versionCode` sube en `app.json`.
+
+**Servicio NLP (TASK-014d).** `app/auth.py` verifica el mismo token con su propia copia de la verificación y sin importar `backend/app/` (ADR-0006): HS256 exacto con `JWT_SECRET` (variable propia del servicio, el **mismo valor** que el de `backend/.env`, al menos 32 caracteres), `exp` obligatorio, rechaza `none`, tokens manipulados, vencidos o firmados con otro secreto, y acepta solo `rol` `medico` o `paciente` (otro rol cuenta como token inválido: **401**, igual que en el backend). 401 con `{"detail": ...}` genérico y `WWW-Authenticate: Bearer`.
+- **`CHATBOT_REQUIRE_AUTH` pasa a `false` por defecto** (decisión del usuario en la Fase 4; antes `true`, sesión 6), igual que `AUTH_REQUIRED` en el backend, para que el NLP arranque siempre y el despliegue no se rompa. Con `true` y un `JWT_SECRET` ausente o corto, el servicio **no arranca** (comprobación en el `lifespan`); con `false` arranca y registra un aviso sin el valor.
+- **Límite de tasa por usuario:** `requerir_autenticacion` devuelve el `sub` del token cuando hay un token válido (también con `CHATBOT_REQUIRE_AUTH=false`) y el límite cuenta por usuario; sin token válido, por IP como antes.
+- **Secreto:** `JWT_SECRET` va en `backend/nlp_service/.env` (sin cambiar `docker-compose.yml`). Son dos copias del mismo valor, que se rotan juntas y se copian a mano en la VM, sin pasar por git ni por el chat.
+- Nunca se registran el token ni el texto de la consulta.
+
+**Despliegue.** Fusionar con `AUTH_REQUIRED=false` y `CHATBOT_REQUIRE_AUTH=false` → configurar `JWT_SECRET` en el `backend/.env` de la VM → instalar la app nueva → `AUTH_REQUIRED=true` → copiar el mismo `JWT_SECRET` al `backend/nlp_service/.env` de la VM → `CHATBOT_REQUIRE_AUTH=true` (orden completo en ADR-0014).
 
 ### Contrato: POST /api/chatbot/consulta (REQ-006)
 
@@ -214,7 +262,7 @@ Lo sirve el **servicio NLP** (`backend/nlp_service/app/api/chatbot.py`), en `{NL
 | 502 | Fallo del proveedor (error de la API externa o respuesta vacía) |
 | 504 | Timeout de la llamada al proveedor (`NLP_TIMEOUT_SECONDS`) |
 
-**Autenticación**: dependencia FastAPI reemplazable (`app/auth.py` del servicio). Con `CHATBOT_REQUIRE_AUTH=false` (solo desarrollo) el endpoint no exige token. Cuando exista TASK-014, el servicio **valida por sí mismo** el token de sesión emitido por el backend, sin llamar al backend ni importar su código. El mecanismo concreto depende del esquema que fije RT-01. Sin despliegue público hasta TASK-014 (ver Security Design y CONTEXT.md § Divergences).
+**Autenticación**: dependencia FastAPI reemplazable (`app/auth.py` del servicio). Con `CHATBOT_REQUIRE_AUTH=false` (valor por defecto desde TASK-014d) el endpoint no exige token. Con `true`, el servicio **valida por sí mismo** el token de sesión emitido por el backend (JWT HS256 con el mismo `JWT_SECRET`, roles `medico` y `paciente`; ADR-0014), sin llamar al backend ni importar su código. Sin despliegue público hasta TASK-014d (ver Security Design y CONTEXT.md § Divergences).
 
 ## Servicio NLP (chatbot) Design
 
@@ -237,8 +285,8 @@ Componentes (rutas relativas a `backend/nlp_service/`):
 | `app/prompt_builder.py` | Construye el system prompt con el corpus vigente (`app/corpus/reglas_ada_v1.1.txt`), completo y sin recuperación. Se inyecta solo el cuerpo posterior al separador `---`; el encabezado de metadatos (versión, fuente, notas pendientes) no se envía al LLM. |
 | `app/service.py` | `responder_consulta(texto, *, con_contexto=True)`: arma el prompt (o ninguno, con `con_contexto=False`, para la corrida neutra) y llama al `LLMClient` con `TEMPERATURE = 0.2` (constante en código, no variable de entorno). Si `NLP_ENFORCE_DISCLAIMER=true`, agrega `clinical.DESCARGO_MEDICO` cuando falta. |
 | `app/errors.py` | Excepciones del dominio (proveedor no configurado, fallo del proveedor, timeout), que el router traduce a 503, 502 y 504. Sus mensajes nunca contienen el texto de la consulta. |
-| `app/auth.py` | Dependencia de autenticación reemplazable (D3). Con `CHATBOT_REQUIRE_AUTH=false` deja pasar; con `true`, mientras no exista TASK-014, responde **401** (la validación local del token queda como TODO de TASK-014). |
-| `app/rate_limit.py` | Límite de tasa en memoria por proceso: ventana deslizante de 60 s, **por IP de cliente** (`request.client.host`). No se comparte entre instancias ni sobrevive a reinicios (RT-03). Detrás de un proxy, la IP real la resuelve uvicorn con `--proxy-headers --forwarded-allow-ips=<IP del proxy>`; el código no lee `X-Forwarded-For` por su cuenta. Sin tabla ni dependencia externa. |
+| `app/auth.py` | Dependencia de autenticación reemplazable (D3). Verifica localmente el JWT del backend (HS256, `JWT_SECRET`, roles `medico` y `paciente`; ADR-0014, TASK-014d) y devuelve el `sub` para el límite de tasa. Con `CHATBOT_REQUIRE_AUTH=false` (por defecto) deja pasar; con `true` exige el token (401) y el servicio no arranca sin un `JWT_SECRET` válido. |
+| `app/rate_limit.py` | Límite de tasa en memoria por proceso: ventana deslizante de 60 s, **por usuario** cuando hay un token válido y, si no, **por IP de cliente** (`request.client.host`). No se comparte entre instancias ni sobrevive a reinicios (RT-03). Detrás de un proxy, la IP real la resuelve uvicorn con `--proxy-headers --forwarded-allow-ips=<IP del proxy>`; el código no lee `X-Forwarded-For` por su cuenta. Sin tabla ni dependencia externa. |
 | `app/api/chatbot.py` | Router `POST /api/chatbot/consulta` (contrato arriba). Orden: auth (401) → límite de tasa (429) → validación de la entrada (422) → proveedor (503 / 502 / 504). Los 422 usan un manejador propio con mensaje genérico, porque el de FastAPI repetiría el texto recibido. |
 | `app/dev_chat.py` | Herramienta de prueba manual, no es parte del endpoint: chat de consola (`python -m app.dev_chat [--sin-contexto]`) que llama a `responder_consulta` con el proveedor del `.env`. Imprime la respuesta solo por stdout, no escribe archivos ni logs y termina con línea vacía. Si falta configuración, nombra solo la variable que falta. |
 | `app/checks.py` | Evaluador determinístico de `checks_esperados` (`contiene:` / `NO_contiene:`) del Golden Dataset, sin LLM como juez. |
@@ -275,7 +323,8 @@ Como el corpus, este archivo no se sobrescribe: cualquier cambio crea `umbrales_
 | `NLP_PROVIDER_API_KEY` | Clave del proveedor (se retira de `backend/.env.example`) |
 | `NLP_TIMEOUT_SECONDS` | Timeout de la llamada al proveedor → 504 |
 | `NLP_ENFORCE_DISCLAIMER` | Si el endpoint agrega el descargo médico por código cuando falta |
-| `CHATBOT_REQUIRE_AUTH` | `false` solo en desarrollo |
+| `CHATBOT_REQUIRE_AUTH` | `false` por defecto; `true` exige el token (TASK-014d) |
+| `JWT_SECRET` | Mismo valor que el de `backend/.env` (al menos 32 caracteres); copiado a mano, nunca en git |
 | `CHATBOT_MAX_INPUT_CHARS` | Longitud máxima de `texto` → 422 |
 | `CHATBOT_RATE_LIMIT_PER_MINUTE` | Límite de tasa → 429 |
 
@@ -431,8 +480,8 @@ La app (`mobile/`, Expo SDK 58, React Native, TypeScript) dejó de ser solo maqu
 | Módulo | Responsabilidad |
 |---|---|
 | `config.ts` | `API_BASE_URL` y `NLP_API_BASE_URL` desde `EXPO_PUBLIC_API_URL` y `EXPO_PUBLIC_NLP_URL`; `USE_MOCK` desde `EXPO_PUBLIC_USE_MOCK` (solo `true` lo activa). Sin valores por defecto reales: si falta la URL, el servicio responde un error de configuración en español. |
-| `http.ts` | Cliente mínimo con `fetch`: timeout con `AbortController`, JSON, y un único tipo de error (`ErrorApi`) con mensaje en español para el usuario. Lee `{"error": "..."}` del backend; ignora `detail` (el 422 por defecto de FastAPI repite el cuerpo enviado, incluida la contraseña). Nunca registra cuerpos ni respuestas. |
-| `sesion.ts` | Guarda `id_usuario`, `id_rol` y `rol` en `expo-secure-store`; los borra al cerrar sesión. **No hay token**: el backend no lo emite ni lo exige (RB-01); la app no inventa uno. El correo y la contraseña nunca se persisten. |
+| `http.ts` | Cliente mínimo con `fetch`: timeout con `AbortController`, JSON, y un único tipo de error (`ErrorApi`) con mensaje en español para el usuario. Desde TASK-014c añade el token al backend y trata el 401 y el 403 (§ Autenticación y autorización). Lee `{"error": "..."}` del backend; ignora `detail` (el 422 por defecto de FastAPI repite el cuerpo enviado, incluida la contraseña). Nunca registra cuerpos ni respuestas. |
+| `sesion.ts` | Guarda `id_usuario`, `id_rol` y `rol` en `expo-secure-store`; los borra al cerrar sesión. Desde TASK-014c guarda también el `token` y su vencimiento de médico y paciente (ver § Autenticación y autorización). El correo y la contraseña nunca se persisten. |
 | `auth.ts` | `iniciarSesion(correo, contrasena)` → `POST /api/login`; `verificarOtp(id_usuario, codigo)` → `POST /api/verify-otp`. |
 | `glucosa.ts` | `obtenerMomentos`, `obtenerDatosPaciente` (`GET /api/registro/datosGlucosa/{id_rol}`), `registrarGlucosa`, `registrarAlerta` y `obtenerRegistros` (`GET /api/pacientes/registros/{id_rol}`). |
 | `clasificacionGlucosa.ts` | Funciones puras (sin red ni React): port fiel de `glucosa.service.ts` del front web. Ver "Clasificación en el cliente". |
@@ -772,6 +821,7 @@ glucotracker/
 │   │   ├── models/             # (vacío, sin uso)
 │   │   ├── nlp/                # (vacío, sin uso: el chatbot vive en nlp_service/)
 │   │   └── core/                # Config (carga backend/.env), seguridad (bcrypt), conexión a Supabase, auditoría
+│   │       ├── auth_jwt.py     # (TASK-014a/b, ADR-0014) Emisión y verificación del JWT y dependencias de rol y propiedad
 │   │       └── reglas_ada.py   # (pendiente, TASK-012a) Clasificación ADA Normal/Hipo/Hiper (lógica de negocio, no ML) + constantes propias
 │   ├── tests/               # Pruebas del backend con Supabase simulado (conftest.py y test_*.py) y test_aislamiento.py (el backend no incluye ni importa el ML ni el chatbot; incluirá el contrato de reglas_ada.py vs docs/nlp/umbrales_ada_v1.json); las de ML pasaron a ml_service/tests/
 │   ├── requirements-dev.txt # Dependencias de pruebas del backend (pytest)
@@ -846,7 +896,7 @@ glucotracker/
 ## Security Design
 - Contraseñas hasheadas (ej. bcrypt) antes de persistir en T_Usuario (NFR-001).
 - Todo el tráfico entre la app móvil y el backend en Azure viaja sobre HTTPS/SSL.
-- Autenticación basada en tokens (tipo a definir — ver Open Questions) para todos los endpoints salvo `/auth/login`. **Estado actual:** el backend implementado no emite ni comprueba tokens; el login envía un OTP por correo y los endpoints no exigen autenticación (RT-01, TASK-014).
+- Autenticación con JWT HS256 para médicos y pacientes, verificada en cada petición y autorizada por rol y por propiedad del recurso (§ Autenticación y autorización, ADR-0014, TASK-014a a TASK-014d). **Estado actual (TASK-014a y 014b):** el backend emite el token en `verify-otp` y protege las rutas de médico y paciente, pero solo lo exige con `AUTH_REQUIRED=true` (por defecto `false`, RB-01 en curso). Los endpoints de administración siguen sin autenticación hasta que se incluya al administrador (RB-07).
 - T_Auditoria_Endpoints registra cada llamada relevante para trazabilidad y detección de accesos indebidos.
 - Los endpoints de administración (alta de usuarios, aprobación) están restringidos por rol.
 
@@ -856,7 +906,7 @@ El servicio NLP queda **expuesto directamente a la app**, sin pasarela ni backen
 - **Sin acceso a la base de datos (limitación aceptada, ver `docs/risks.md` RT-05):** el servicio no accede a Supabase ni escribe en T_Auditoria_Endpoints. Su trazabilidad se limita a logs de metadatos en su propio despliegue. *Pendiente de confirmar por otro integrante en la revisión del PR.*
 - **Límite de longitud**: `texto` acepta de 1 a `CHATBOT_MAX_INPUT_CHARS` caracteres; fuera de rango → 422.
 - **Límite de tasa**: `CHATBOT_RATE_LIMIT_PER_MINUTE` por cliente; excedido → 429. Va en memoria por proceso, sin tabla nueva. Con varias instancias, el límite es por instancia; se revisa al desplegar.
-- **Autenticación pendiente (RT-01)**: dependencia reemplazable; `CHATBOT_REQUIRE_AUTH=false` solo en desarrollo. Cuando exista TASK-014, el servicio debe validar el token de sesión por sí mismo, con material de verificación configurado por entorno y sin consultar al backend. **El servicio no se despliega públicamente hasta TASK-014.**
+- **Autenticación (ADR-0014, TASK-014d)**: dependencia reemplazable; `CHATBOT_REQUIRE_AUTH=false` por defecto y `true` en el despliegue cuando la app ya envía el token. El servicio valida el JWT por sí mismo con `JWT_SECRET` en su propio entorno, sin consultar al backend. Con HS256 comparte el secreto con el backend y podría falsificar tokens (riesgo aceptado en ADR-0014). **El servicio no se despliega públicamente hasta TASK-014d.**
 - **HTTPS obligatorio** en su despliegue propio (NFR-001). No habilita CORS: el único cliente es la app nativa, y la versión web está fuera de alcance.
 - **Minimización de datos hacia el proveedor**: al LLM externo solo se envían el system prompt (corpus) y el texto del usuario; nunca nombre, correo, ids ni otros datos de T_Usuario / T_Paciente / T_Registro_glucosa.
 - **Tier gratuito solo con datos sintéticos**: el tier gratuito de Gemini se usa únicamente para el baseline con las 20 preguntas del Golden Dataset; con pacientes reales se usa Gemini de pago u OpenAI (ADR-0005).
@@ -884,7 +934,8 @@ El servicio NLP queda **expuesto directamente a la app**, sin pasarela ni backen
 - [ ] **`actualizarPaciente`:** exige los siete campos aunque solo cambie uno, e inserta un seguimiento de embarazo nuevo en cada llamada con semanas; el equipo debería permitir actualizaciones parciales.
 - [ ] **Reglas de teléfono:** la app usa 7 a 8 dígitos; ¿es la regla definitiva del producto?
 - [ ] **Transporte en producción de la app:** en desarrollo la app usa `http://` a la IP de la PC; en producción hace falta HTTPS (Android bloquea tráfico en claro en compilaciones de lanzamiento). Pendiente con TASK-002.
-- [ ] ¿Qué esquema de autenticación se usará (JWT, sesiones con Supabase Auth, OAuth)? El documento original no lo especifica. **Estado tras la fusión:** hoy hay login con OTP por correo, sin token y sin ningún endpoint autenticado.
+- [x] ¿Qué esquema de autenticación se usará (JWT, sesiones con Supabase Auth, OAuth)? — **Resuelta (2026-12-04, ADR-0014):** JWT HS256 propio, solo para médicos y pacientes, emitido en `verify-otp`. Sigue abierto incluir al administrador (RB-07) y pasar a un algoritmo asimétrico si el chatbot se endurece.
+- [ ] **Tablas de permisos finos sin uso:** `usuario_rol`, `rol_permiso`, `permiso` y `roles` existen en Supabase (11 roles, 16 permisos) pero el backend decide con `usuario.rol` (3 valores). ¿Se adoptan al incluir al administrador, o se retiran? (ADR-0014)
 - [ ] **Alcance de `seguimiento_embarazo`:** el backend fusionado implementa seguimiento de embarazo (tabla `seguimiento_embarazo`, `GET /api/pacientes/obtenerDatosEmbarazo/{id}`), que no figura en requirements.md, design.md ni tasks.md. ¿Entra en el alcance (y entonces se añade un requisito y se define su modelo de datos) o se retira?
 - [ ] **Reconciliar el contrato y el esquema del backend de negocio con este diseño** (rutas reales vs. la tabla de API, tablas reales de Supabase vs. las `T_*`): ver TASK-029.
 - [x] ¿El modelo de ML (SVC vs Árbol de Decisión) ya está entrenado y con qué dataset, o se entrena como parte de este proyecto? — **Resuelta (2026-10-24):** se entrena en el proyecto con ShanghaiT2DM (`docs/data_ecosystem.md`). Es una Regresión Logística con SMOTE-NC (ADR-0007, reemplaza a ADR-0004), reproducible con `train_baseline.py`, y estima la probabilidad de hipoglucemia observada en el registro (REQ-004 v1.1.0).
@@ -944,3 +995,4 @@ El servicio NLP queda **expuesto directamente a la app**, sin pasarela ni backen
 | 1.17.0 | 2026-11-28 | Fase de monitoreo (ADR-0012): nueva sección "Observabilidad (Prometheus y Grafana)". Cada servicio expone `GET /metrics` con `prometheus-client` (`app/metricas.py`, etiqueta `ruta` con la plantilla y sin datos personales ni clínicos, `METRICS_ENABLED`). Archivo `docker-compose.monitoring.yml` con Prometheus, blackbox exporter (sondeo de `/health`, y `modelo_cargado` en el ML) y Grafana con dos dashboards y reglas de alerta como código en `monitoring/`. Prometheus se une a `red_ml` para alcanzar al ML sin publicar puertos. Sin Alertmanager ni cAdvisor. Estructura de archivos actualizada. Sin cambios en Data Models ni en los contratos de los servicios. |
 | 1.18.0 | 2026-12-04 | Compilación del APK (demostración): nueva subsección "Compilación del APK" en § App móvil. `mobile/eas.json` (perfil `preview`, APK), `android.package` `com.glucotracker.app` y plugin `expo-build-properties` con `usesCleartextTraffic` en `mobile/app.json`; nombre visible GlucoTracker. Las variables `EXPO_PUBLIC_*` se definen en EAS y se fijan al compilar. Pendiente para Azure: HTTPS y quitar el tráfico en claro. Sin cambios en backend, NLP ni ML ni en Data Models. |
 | 1.19.0 | 2026-12-04 | CI/CD (ADR-0013): nueva sección "Integración y despliegue continuos (GitHub Actions)" y workflow `.github/workflows/ci-cd.yml` (CI de los tres servicios y de la app móvil; despliegue por SSH a la VM de Azure en push a `main`). Sin cambios en backend, NLP, ML ni en Data Models. |
+| 1.20.0 | 2026-12-04 | Etapa A de seguridad, Fase 0 (solo documentación, ADR-0014): nueva sección "Autenticación y autorización" con JWT HS256 para médicos y pacientes (claims sin datos personales, 5 horas sin renovación, `Authorization: Bearer`, `JWT_SECRET` sin valor por defecto, `AUTH_REQUIRED`), matriz de endpoints confirmada contra el código (con `datosGlucosa` y `registrarAlerta` también para el médico, y comprobación de pacientes asignados por `paciente.id_medico`), respuestas 401/403, auditoría desde el token, app y NLP. Hallazgos de solo lectura: las tablas de permisos finos existen y no se usan. Open Question del esquema de autenticación resuelta; nueva sobre las tablas de permisos. Cabecera corregida (decía 1.15.1). Sin cambios en Data Models. Fases 1 a 4 sin cambio de contrato de éxito: emisión, rutas, app y NLP; en el NLP, `CHATBOT_REQUIRE_AUTH` pasa a `false` por defecto, `JWT_SECRET` propio y límite de tasa por usuario. |

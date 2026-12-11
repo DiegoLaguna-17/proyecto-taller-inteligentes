@@ -2,7 +2,8 @@
 // Nunca registra cuerpos, URLs con datos ni respuestas (NFR-001).
 
 // 'ruta' = el servidor no tiene esa ruta (404 de FastAPI): error de configuración, casi siempre la URL base.
-export type CodigoError = 'config' | 'red' | 'timeout' | 'http' | 'respuesta' | 'ruta';
+// 'sesion' = 401 con token: la sesión terminó (TASK-014c). 'permiso' = 403 con token.
+export type CodigoError = 'config' | 'red' | 'timeout' | 'http' | 'respuesta' | 'ruta' | 'sesion' | 'permiso';
 
 // __DEV__ lo define React Native; fuera de la app (pruebas con node) no existe.
 declare const __DEV__: boolean | undefined;
@@ -35,6 +36,32 @@ export const MENSAJES = {
   ruta: 'No se encontró el servicio solicitado. Revisa la dirección del servidor en la configuración de la app.',
   generico: 'No se pudo completar la solicitud.',
 } as const;
+
+export const MENSAJE_SESION_TERMINADA = 'Tu sesión terminó. Inicia sesión de nuevo.';
+export const MENSAJE_SIN_PERMISO = 'No tienes permiso para esta acción.';
+
+// Token de la sesión de médico o paciente (ADR-0014) y las URL base a las que pertenece: el backend de negocio y,
+// desde TASK-014d, el servicio NLP. Solo en memoria: lo fija sesion.ts al guardar, leer o borrar. Nunca se registra.
+let credencial: { token: string; bases: string[] } | null = null;
+let alTerminar: (() => void) | null = null;
+// En estas rutas un 401 significa credenciales u OTP incorrectos, no una sesión terminada; tampoco llevan token.
+const RUTAS_DE_LOGIN = ['/api/login', '/api/verify-otp'];
+
+export function fijarTokenSesion(token: string | null | undefined, bases: string | string[]): void {
+  const validas = (Array.isArray(bases) ? bases : [bases]).filter((b) => !!b);
+  credencial = token && validas.length > 0 ? { token, bases: validas } : null;
+}
+
+/** App.tsx registra aquí cómo cerrar la sesión cuando el servidor rechaza el token (401). */
+export function alTerminarLaSesion(accion: (() => void) | null): void {
+  alTerminar = accion;
+}
+
+/** Authorization solo hacia las bases del token (backend y NLP; nunca a otro origen) y nunca en login ni verify-otp. */
+function encabezadoAuth(base: string, ruta: string): Record<string, string> {
+  if (!credencial || !credencial.bases.includes(base) || RUTAS_DE_LOGIN.includes(ruta)) return {};
+  return { Authorization: `Bearer ${credencial.token}` };
+}
 
 export interface OpcionesSolicitud {
   base: string;
@@ -90,11 +117,18 @@ interface RespuestaCruda {
  * mientras que el XMLHttpRequest de React Native los lee de forma nativa. No se fija Content-Type: el XHR
  * añade el multipart con su boundary.
  */
-function enviarFormDataXhr(url: string, metodo: string, cuerpo: FormData, timeoutMs: number): Promise<RespuestaCruda> {
+function enviarFormDataXhr(
+  url: string,
+  metodo: string,
+  cuerpo: FormData,
+  timeoutMs: number,
+  extra: Record<string, string>,
+): Promise<RespuestaCruda> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open(metodo, url);
     xhr.setRequestHeader('Accept', 'application/json');
+    for (const [k, v] of Object.entries(extra)) xhr.setRequestHeader(k, v);
     xhr.timeout = timeoutMs;
     xhr.onload = () =>
       resolve({
@@ -158,9 +192,8 @@ function registrar5xxDev(metodo: string, ruta: string, estado: number, datos: un
 function registrarErrorDev(metodo: string, ruta: string, e: unknown, desde: number): void {
   if (typeof __DEV__ !== 'undefined' && __DEV__) {
     const nombre = (e as { name?: string } | null)?.name ?? 'Error';
-    const mensaje = String((e as { message?: string } | null)?.message ?? '')
-      .replace(/https?:\/\/\S+/g, '<url>')
-      .slice(0, 120);
+    // enmascarar también quita URLs, correos y tokens (ADR-0014: el token nunca en logs)
+    const mensaje = enmascarar(String((e as { message?: string } | null)?.message ?? '')).slice(0, 120);
     console.log(`[http] ${metodo} ${ruta} -> FALLO ${nombre}: ${mensaje} (${Date.now() - desde} ms)`);
   }
 }
@@ -173,18 +206,20 @@ export async function solicitar<T>(op: OpcionesSolicitud): Promise<T> {
   const timeoutMs = op.timeoutMs ?? 15000;
   const controlador = new AbortController();
   const temporizador = setTimeout(() => controlador.abort(), timeoutMs);
+  const auth = encabezadoAuth(op.base, op.ruta);
+  const conToken = 'Authorization' in auth;
   try {
     let respuesta: RespuestaCruda;
     try {
       const esFormData = typeof FormData !== 'undefined' && op.cuerpo instanceof FormData;
       if (esFormData && typeof XMLHttpRequest !== 'undefined') {
-        respuesta = await enviarFormDataXhr(op.base + op.ruta, metodo, op.cuerpo as FormData, timeoutMs);
+        respuesta = await enviarFormDataXhr(op.base + op.ruta, metodo, op.cuerpo as FormData, timeoutMs, auth);
       } else {
         const r = await fetch(op.base + op.ruta, {
           method: metodo,
           headers: esFormData
-            ? { Accept: 'application/json' }
-            : { Accept: 'application/json', 'Content-Type': 'application/json' },
+            ? { Accept: 'application/json', ...auth }
+            : { Accept: 'application/json', 'Content-Type': 'application/json', ...auth },
           body:
             op.cuerpo === undefined ? undefined : esFormData ? (op.cuerpo as FormData) : JSON.stringify(op.cuerpo),
           signal: controlador.signal,
@@ -213,6 +248,17 @@ export async function solicitar<T>(op: OpcionesSolicitud): Promise<T> {
 
     if (!respuesta.ok) {
       registrar5xxDev(metodo, op.ruta, respuesta.status, datos);
+      if (conToken && respuesta.status === 401) {
+        // El servidor ya no acepta el token: se olvida y App.tsx cierra la sesión y vuelve al login
+        credencial = null;
+        try {
+          alTerminar?.();
+        } catch {
+          // cerrar la sesión nunca debe ocultar el error original
+        }
+        throw new ErrorApi('sesion', MENSAJE_SESION_TERMINADA, 401);
+      }
+      if (conToken && respuesta.status === 403) throw new ErrorApi('permiso', MENSAJE_SIN_PERMISO, 403);
       const espera = Number(respuesta.retryAfter);
       const rutaInexistente = respuesta.status === 404 && esRutaInexistente(datos);
       throw new ErrorApi(
