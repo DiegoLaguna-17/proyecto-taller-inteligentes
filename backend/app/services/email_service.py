@@ -71,6 +71,33 @@ def get_otp_template(data: Dict[str, Any]) -> Dict[str, str]:
     return {"subject": subject, "html": html}
 
 
+def get_reset_template(data: Dict[str, Any]) -> Dict[str, str]:
+    """Código de recuperación de contraseña (ADR-0015). Sin nombre ni correo del usuario."""
+    codigo = data.get("codigo", "")
+
+    subject = "Código para restablecer tu contraseña de GlucoTracker"
+    html = f"""
+    <p>Hola,</p>
+    <p>Recibimos una solicitud para restablecer tu contraseña. Tu código es:</p>
+    <h2>{codigo}</h2>
+    <p>Es válido por 5 minutos; si no lo pediste, ignora este correo.</p>
+    <p>Atentamente,<br>GlucoTracker</p>
+    """
+    return {"subject": subject, "html": html}
+
+
+def get_reset_aviso_template() -> Dict[str, str]:
+    """Aviso tras restablecer la contraseña (ADR-0015). Sin contraseña ni código."""
+    subject = "Tu contraseña fue cambiada"
+    html = """
+    <p>Hola,</p>
+    <p>Tu contraseña de GlucoTracker fue cambiada.</p>
+    <p>Si no fuiste tú, cámbiala de nuevo con «¿Olvidaste tu contraseña?» en la app.</p>
+    <p>Atentamente,<br>GlucoTracker</p>
+    """
+    return {"subject": subject, "html": html}
+
+
 class EmailService:
     @classmethod
     async def send_email(cls, to: str, subject: str, html: str) -> bool:
@@ -94,5 +121,6 @@ class EmailService:
             server.quit()
             return True
         except Exception as e:
-            print(f"Error enviando email: {e}")
+            # Solo la clase: el texto de la excepción puede llevar la dirección de destino (RB-05, ADR-0015)
+            print(f"Error enviando email: {type(e).__name__}")
             raise e

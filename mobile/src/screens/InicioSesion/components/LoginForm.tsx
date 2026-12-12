@@ -46,13 +46,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({
         leftIcon="lock"
         isPassword
         testID="login-contrasena"
-        rightLabelText="¿Olvidaste tu contraseña?"
-        onRightLabelPress={() => {
-          Alert.alert(
-            'Recuperar contraseña',
-            'Por favor contacta al administrador del sistema para restablecer tu contraseña.'
-          );
-        }}
+        
       />
 
       <CustomButton

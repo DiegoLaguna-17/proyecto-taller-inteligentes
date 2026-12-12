@@ -46,6 +46,13 @@ let credencial: { token: string; bases: string[] } | null = null;
 let alTerminar: (() => void) | null = null;
 // En estas rutas un 401 significa credenciales u OTP incorrectos, no una sesión terminada; tampoco llevan token.
 const RUTAS_DE_LOGIN = ['/api/login', '/api/verify-otp'];
+// Rutas públicas que nunca llevan el token: el login y la recuperación de contraseña (ADR-0015).
+const RUTAS_SIN_TOKEN = [
+  ...RUTAS_DE_LOGIN,
+  '/api/password/solicitar-codigo',
+  '/api/password/verificar-codigo',
+  '/api/password/restablecer',
+];
 
 export function fijarTokenSesion(token: string | null | undefined, bases: string | string[]): void {
   const validas = (Array.isArray(bases) ? bases : [bases]).filter((b) => !!b);
@@ -59,7 +66,7 @@ export function alTerminarLaSesion(accion: (() => void) | null): void {
 
 /** Authorization solo hacia las bases del token (backend y NLP; nunca a otro origen) y nunca en login ni verify-otp. */
 function encabezadoAuth(base: string, ruta: string): Record<string, string> {
-  if (!credencial || !credencial.bases.includes(base) || RUTAS_DE_LOGIN.includes(ruta)) return {};
+  if (!credencial || !credencial.bases.includes(base) || RUTAS_SIN_TOKEN.includes(ruta)) return {};
   return { Authorization: `Bearer ${credencial.token}` };
 }
 
@@ -160,7 +167,8 @@ export function enmascarar(texto: string): string {
     .replace(/\S*\.(?:jpe?g|png|heic|webp)\b/gi, '<ruta>')
     .replace(/\$2[aby]\$\S+/g, '<dato>')
     .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '<dato>')
-    .replace(/(contrase[nñ]a|password|clave|codigo|otp|token)(["']?\s*[:=]\s*)("[^"]*"|'[^']*'|\S+)/gi, '$1$2<dato>')
+    // \w* cubre también contrasena_nueva, token_restablecimiento y similares (ADR-0015)
+    .replace(/(contrase[nñ]a\w*|password\w*|clave\w*|codigo\w*|otp\w*|token\w*)(["']?\s*[:=]\s*)("[^"]*"|'[^']*'|\S+)/gi, '$1$2<dato>')
     .replace(/\+?\d[\d\s().-]{5,}\d/g, '<dato>')
     .replace(/[A-Za-z0-9_-]{32,}/g, '<dato>');
 }

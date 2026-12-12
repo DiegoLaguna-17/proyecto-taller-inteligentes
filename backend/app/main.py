@@ -14,15 +14,18 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 # Routers portados del backend
-from app.api import auth, medicos, pacientes, administradores, registro, general, pdf
+from app.api import auth, medicos, pacientes, administradores, registro, general, pdf, password
 from app.metricas import instalar_metricas
 from app.core.auth_jwt import instalar_manejadores, verificar_configuracion
+from app.core.config import verificar_forwarded
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     # ADR-0014: con AUTH_REQUIRED=true y un JWT_SECRET inválido el backend no arranca; con false solo avisa
     verificar_configuracion()
+    # ADR-0015: FORWARDED_ALLOW_IPS nunca "*" (se podría falsificar X-Forwarded-For y saltarse los límites por IP)
+    verificar_forwarded()
     yield
 
 
@@ -63,3 +66,4 @@ app.include_router(administradores.router)
 app.include_router(registro.router)
 app.include_router(general.router)
 app.include_router(pdf.router)
+app.include_router(password.router)  # recuperación de contraseña, pública (ADR-0015)

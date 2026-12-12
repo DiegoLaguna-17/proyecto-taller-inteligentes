@@ -1,5 +1,5 @@
 # design.md
-> GlucoTracker — Version 1.20.0 — 2026-12-04
+> GlucoTracker — Version 1.21.0 — 2026-12-11
 
 ## Architecture Overview
 El backend principal es un monolito modular en FastAPI (ver ADR-0001). Centraliza la lógica de negocio: auth, registros, la **clasificación ADA** Normal/Hipo/Hiper de cada lectura y las alertas al médico. Hay dos servicios independientes:
@@ -65,6 +65,7 @@ Las decisiones técnicas críticas del proyecto han sido formalizadas y justific
 13. **ADR-0012:** [Monitoreo con Prometheus y Grafana](docs/adr/0012-monitoreo-prometheus-grafana.md) (`/metrics` en cada servicio, sondeo de `/health`, dashboards y alertas como código; Docker Compose aparte; sin Alertmanager)
 14. **ADR-0013:** [CI/CD con GitHub Actions](docs/adr/0013-ci-cd-github-actions.md) (pruebas de los tres servicios y de la app en cada push y PR a `main`; despliegue por SSH a la VM de Azure solo si pasan; secretos en GitHub, `.env` solo en la VM)
 15. **ADR-0014:** [Autenticación con JWT para médicos y pacientes](docs/adr/0014-autenticacion-jwt.md) (HS256 con `JWT_SECRET`, 5 horas sin renovación, `Authorization: Bearer`, autorización por rol y propiedad, bandera `AUTH_REQUIRED`; el administrador queda fuera, RB-07)
+16. **ADR-0015:** [Recuperación de contraseña por código al correo](docs/adr/0015-recuperacion-contrasena.md) (REQ-009: código de 6 dígitos consumido en el paso 2 y token de restablecimiento de un solo uso; en memoria, sin cambios de esquema; límites por correo, IP y global; respuestas que no revelan qué correos existen)
 
 ## Data Models
 
@@ -184,6 +185,7 @@ El backend de negocio (`backend/app/`) ya tiene implementados los routers de la 
 | registro | `/api/registro` | datosGlucosa, registrarAlerta |
 | general | `/api/general` | momentos, niveles, enfermedades, tratamientos, especialidades, auditoria |
 | pdf | `/api` | `POST /paciente/pdf` |
+| password (TASK-072) | `/api/password` | `solicitar-codigo`, `verificar-codigo`, `restablecer` (recuperación de contraseña, públicos; § Recuperación de contraseña) |
 
 El backend **no** expone `POST /api/riesgo/hipoglucemia` (vive solo en el servicio de ML), **no** contiene la clasificación ADA (TASK-012a) y **todavía no llama** al servicio de ML (TASK-017).
 
@@ -233,6 +235,73 @@ Cambio respecto de `docs/plan-seguridad.md` § 4 (decidido en la Fase 0): `datos
 - Nunca se registran el token ni el texto de la consulta.
 
 **Despliegue.** Fusionar con `AUTH_REQUIRED=false` y `CHATBOT_REQUIRE_AUTH=false` → configurar `JWT_SECRET` en el `backend/.env` de la VM → instalar la app nueva → `AUTH_REQUIRED=true` → copiar el mismo `JWT_SECRET` al `backend/nlp_service/.env` de la VM → `CHATBOT_REQUIRE_AUTH=true` (orden completo en ADR-0014).
+
+### Recuperación de contraseña (REQ-009, ADR-0015, TASK-072 a TASK-074)
+Flujo **público** (sin JWT; no cambia ADR-0014 ni `AUTH_REQUIRED`) para que un paciente, médico o administrador con cuenta activa restablezca su contraseña con un código enviado a su correo. Decisión, alternativas, hallazgos del Supabase real y riesgos en [ADR-0015](docs/adr/0015-recuperacion-contrasena.md). Sin cambios en § Data Models: usa `usuario.correo`, `usuario.contrasena` (bcrypt), `usuario.rol` y `usuario.estado`, y no toca las columnas del backend Node que el código no usa (`intentos_fallidos`, `bloqueado_hasta`, `fecha_cambio_contrasena`, `email_verificado`).
+
+**Cuentas válidas:** `rol` en `paciente`, `medico` o `administrador` y `estado = true`, como el login. Cualquier otra (roles `soporte`, `medico_supervisor`, `pendiente`, inactivas o inexistentes) recibe las mismas respuestas y nunca recibe correo. **Correo:** se compara exacto tras quitar los espacios del borde (como `POST /api/login`); los límites por correo usan la versión en minúsculas.
+
+**Contratos.** Rutas en español, públicas. El cuerpo se lee como JSON a mano: un cuerpo que no es JSON o con campos de otro tipo responde el 400 del paso, nunca el 422 por defecto de FastAPI (repetiría lo enviado). Todos los errores tienen la forma `{"error": "..."}`; los 5xx son genéricos.
+
+| Paso | Endpoint | Entrada | Éxito | Errores |
+|---|---|---|---|---|
+| 1 | `POST /api/password/solicitar-codigo` | `{correo: str}` (1 a 254 caracteres) | 200 `{"mensaje": "Si el correo está registrado, te enviamos un código."}`, **exista o no** la cuenta | 400 `{"error": "Escribe un correo válido."}` (falta, vacío o demasiado largo: no revela nada); 429 |
+| 2 | `POST /api/password/verificar-codigo` | `{correo: str, codigo: str de 6 dígitos}` | 200 `{token_restablecimiento: str, expira_en: 300}` (segundos); el código queda consumido | 400 `{"error": "Código incorrecto o vencido."}`, idéntico para código mal escrito, incorrecto, vencido, agotado, reemplazado, ya usado o correo inexistente; 429 |
+| 3 | `POST /api/password/restablecer` | `{token_restablecimiento: str, contrasena_nueva: str}` | 200 `{"mensaje": "Contraseña actualizada."}` | 400 con la regla incumplida (política, ver abajo); 400 `{"error": "Código incorrecto o vencido."}` si el token no sirve; 429 |
+
+- **429** con `{"error": "Demasiados intentos. Espera un momento e intenta de nuevo."}` y cabecera `Retry-After` (segundos).
+- **`PASSWORD_RESET_ENABLED=false`:** los tres responden **404** (como una ruta inexistente).
+
+**Paso 1 sin revelar qué correos existen.** La ruta aplica los límites (en memoria, sin consultar la base) y responde enseguida la frase genérica; una tarea en segundo plano (`BackgroundTasks`, función síncrona que FastAPI ejecuta en su grupo de hilos) busca la cuenta, genera el código y envía el correo. Para un correo que no es una cuenta válida se genera y se hashea igualmente un código, que no se guarda ni se envía. Si el envío falla, el log registra solo la clase de la excepción.
+
+**Código.** `secrets.randbelow(10**6)` con ceros a la izquierda (6 dígitos). Se guarda `HMAC-SHA256(clave, id_usuario + código)`, con una clave aleatoria por arranque (`secrets.token_bytes(32)`), nunca en disco ni en logs; se compara con `hmac.compare_digest`. Vigencia 5 minutos; uno activo por usuario (pedir otro anula el anterior y los tokens pendientes); máximo 5 intentos fallidos por código (al quinto se anula; el contador es del código, no de la IP); se consume al verificarse bien.
+
+**Token de restablecimiento.** `secrets.token_urlsafe(32)`, de un solo uso, 5 minutos desde que se emite, atado a un `id_usuario`. Se guarda solo `SHA-256(token)`; el valor en claro existe únicamente en la respuesta del paso 2 y en el cuerpo del paso 3 (nunca en URL ni en cabeceras). Si la contraseña no cumple la política el token **no** se consume, con un máximo de 3 envíos por token (el tercero rechazado lo anula). Usarlo con éxito, pedir un código nuevo o cambiar la contraseña anulan los códigos y tokens pendientes de ese usuario.
+
+**Política de la contraseña nueva** (en el servidor; se devuelve la primera regla incumplida):
+
+| Regla | Mensaje (400) |
+|---|---|
+| Falta o no es texto, o menos de 12 caracteres | «La contraseña debe tener al menos 12 caracteres.» |
+| Más de 72 bytes en UTF-8 (límite de bcrypt) | «La contraseña es demasiado larga (máximo 72 bytes).» |
+| Sin al menos una letra (`str.isalpha`) y un número (`str.isdecimal`) | «La contraseña debe incluir al menos una letra y un número.» |
+| Igual a la actual (`verify_password` contra el hash guardado) | «La contraseña nueva debe ser distinta de la actual.» |
+
+Un valor guardado que **no es un hash bcrypt válido** (RB-11) cuenta como «no coincide»: la contraseña nueva pasa, sin 500, sin mensaje distinto y sin ninguna rama que lo revele (`verify_password` ya devuelve `false` ante cualquier error).
+
+El cambio usa `hash_password` (bcrypt, 10 rondas) y un `UPDATE usuario SET contrasena = ... WHERE id_usuario = <del token>`. `PUT /usuario/{id_usuario}/password` no se reutiliza ni se modifica. Las sesiones abiertas **no** se revocan (RB-08).
+
+**Límites** (en memoria, ventana deslizante; se comprueban en este orden):
+
+| Ámbito | Límite | Respuesta al superarlo |
+|---|---|---|
+| Paso 1, por IP | 5 cada 15 min | 429 |
+| Paso 1, global | `PASSWORD_RESET_MAX_CORREOS_HORA` correos **enviados** por hora (30) | 429 para todos, sin enviar |
+| Paso 1, por correo (minúsculas) | 60 s de espera entre solicitudes | 200 con la frase genérica, sin enviar |
+| Paso 1, por correo (minúsculas) | 3 cada 15 min | 429 |
+| Pasos 2 y 3, por IP | 10 cada 15 min | 429 |
+
+Los límites por correo cuentan el correo escrito, exista o no la cuenta (no revelan nada). **IP real:** el backend arranca con `uvicorn --proxy-headers --forwarded-allow-ips "${FORWARDED_ALLOW_IPS:-127.0.0.1}"` (como el NLP); `FORWARDED_ALLOW_IPS` se define en `backend/.env` solo si hay un proxy de confianza delante, con su IP explícita; **nunca `*`** (cualquiera podría falsificar `X-Forwarded-For` y saltarse el límite por IP): si contiene `*`, el backend no arranca (comprobación en el `lifespan`). Sin él, `request.client.host` es la IP del puente de Docker o de un NAT (verificado: la auditoría reciente tiene solo 3 IP privadas) y el límite por IP se comparte entre todos; por eso se puede apagar con `PASSWORD_RESET_LIMITE_IP=false`. Los límites fuertes son por correo, por código y el global. **Verificado en local contra el backend real (TASK-074, 2026-12-11):** desde la PC, la sexta solicitud del paso 1 en 15 minutos dio 429 aunque cada una usaba un correo distinto, y la undécima de los pasos 2 y 3 también; la misma petición desde otro contenedor de la red dio 200. Es decir, el contador es por IP de origen, pero con Docker Desktop **todas las peticiones que llegan desde fuera (la PC y, por el NAT, el teléfono en la Wi-Fi) comparten la IP del puente**: en local el límite por IP actúa como uno global para todos los clientes externos. No se cambió el código; para pruebas manuales en local conviene `PASSWORD_RESET_LIMITE_IP=false`.
+
+**Almacén en memoria** (`services/reset_service.py`): diccionarios protegidos con un `threading.Lock` (la tarea en segundo plano corre en otro hilo). Funciona con **un solo proceso** (el `Dockerfile` no usa `--workers`). Reiniciar el backend anula todos los códigos y tokens (RB-09).
+
+**Correo** (`services/email_service.py`, se reutiliza `EmailService.send_email`): plantilla nueva `get_reset_template` (asunto «Código para restablecer tu contraseña de GlucoTracker», el código, «válido por 5 minutos; si no lo pediste, ignora este correo») y `get_reset_aviso_template` («Tu contraseña fue cambiada», sin contraseña ni código, con «si no fuiste tú, cámbiala de nuevo con ¿Olvidaste tu contraseña?»). Cambio mínimo en `send_email` (aprobado por el usuario): su `print` muestra solo el nombre de la clase de la excepción, no su texto, que puede llevar la dirección (RB-05); nada más cambia.
+
+**Eventos.** Una línea de log (nivel INFO; **con la configuración actual del backend, que no fija el nivel de sus módulos, no aparece en los logs del contenedor**: verificado en TASK-074) y una fila anónima en `auditoria_endpoints` por evento (verificado contra el Supabase real: se escribe sin violar restricciones y un fallo al escribirla no cambia la respuesta), con solo el tipo y el resultado: `rol = "recuperacion"`, `endpoint` (la ruta, sin datos), `operacion`, `exito`, `codigo_http`, e `id_usuario`, `id_rol` e `ip_origen` en NULL (la tabla ya admite NULL en las tres). Eventos: `codigo_solicitado`, `verificacion_correcta`, `verificacion_fallida`, `contrasena_restablecida`, `limite_superado`. **Nunca** correo, código, token ni contraseña en logs, métricas ni auditoría; este flujo no usa `registrar_auditoria`, que en el login guarda el correo. Las métricas de Prometheus solo ven la plantilla de la ruta y el código HTTP (ADR-0012).
+
+**Configuración** (`core/config.py`, `backend/.env.example`; sin secretos nuevos): `PASSWORD_RESET_ENABLED` (`true`), `PASSWORD_RESET_MAX_CORREOS_HORA` (`30`), `PASSWORD_RESET_LIMITE_IP` (`true`) y `FORWARDED_ALLOW_IPS` (vacía = `127.0.0.1`; nunca `*`). El correo usa `EMAIL_USER` y `EMAIL_PASS`. Las vigencias (5 min), intentos (5 y 3) y límites por correo e IP son constantes del módulo.
+
+**App móvil (TASK-073).**
+- `InicioSesion` muestra el enlace «¿Olvidaste tu contraseña?» (`login-olvide-contrasena`), que abre `screens/RecuperacionContrasena/` (`App.tsx` añade la pantalla de autenticación `recuperar`). Un contenedor (`RecuperacionContrasena.tsx`) guarda el correo, el código y el token **solo en su estado** y los borra al salir (desmontar); nada va a `SecureStore`, a parámetros de navegación persistidos ni a logs.
+- **Paso 1** (`PasoCorreo.tsx`): campo de correo; al enviar muestra siempre «Si el correo está registrado, te enviamos un código.» y pasa al paso 2.
+- **Paso 2** (`PasoCodigo.tsx`): 6 dígitos (`keyboardType="number-pad"`, `textContentType="oneTimeCode"`, `autoComplete="one-time-code"`), cuenta regresiva desde 5:00 y «Reenviar código» deshabilitado 60 s (vuelve a llamar al paso 1).
+- **Paso 3** (`PasoNuevaContrasena.tsx`): contraseña nueva y repetirla (la comparación es solo del cliente), botón mostrar/ocultar, reglas visibles (12 caracteres, una letra, un número) que se marcan al cumplirse, `textContentType="newPassword"`. La app valida lo mismo antes de enviar, pero manda lo que diga el servidor.
+- Al terminar vuelve al login con el aviso «Contraseña actualizada. Inicia sesión.»; **no** inicia sesión sola. El administrador usa el mismo flujo.
+- **Mensajes:** 400 «Código incorrecto o vencido.» (o la regla del servidor en el paso 3); 429 «Demasiados intentos. Espera un momento e intenta de nuevo.»; red, timeout y 5xx con los genéricos de `http.ts`. Si el token vence (o el servidor lo rechaza) en el paso 3, vuelve al paso 1 con «El tiempo terminó. Pide un código nuevo.».
+- **Servicio** `services/recuperacion.ts`: `solicitarCodigo(correo)`, `verificarCodigo(correo, codigo)` y `restablecerContrasena(token, contrasena)`, sin token de sesión (`http.ts` nunca añade `Authorization` a `/api/password/*`), las reglas de la política y la lógica del flujo (pasos, cuenta regresiva, vencimiento del token, limpieza) como funciones puras, para probarlas con `node --test` sin renderizar pantallas. `shared/InputField.tsx` admite, de forma aditiva, `textContentType`, `autoComplete` y `secureTextEntry`. `enmascarar` (`http.ts`) cubre también `codigo`, `token_restablecimiento` y `contrasena_nueva`.
+- **Modo simulado** (`EXPO_PUBLIC_USE_MOCK=true`): sin red; cualquier correo, el código `123456` y un token simulado.
+- `testID`: `login-olvide-contrasena`, `recuperacion-correo`, `recuperacion-enviar`, `recuperacion-codigo`, `recuperacion-verificar`, `recuperacion-reenviar`, `recuperacion-cuenta-regresiva`, `recuperacion-contrasena`, `recuperacion-repetir`, `recuperacion-mostrar`, `recuperacion-guardar`, `recuperacion-mensaje`, `recuperacion-volver`.
+- `versionCode` sube en `app.json`.
 
 ### Contrato: POST /api/chatbot/consulta (REQ-006)
 
@@ -809,14 +878,15 @@ glucotracker/
 │   │   ├── screens/
 │   │   ├── components/
 │   │   ├── utils/           # Colores, tipografía y mockData.ts (datos simulados de las pantallas aún no conectadas)
-│   │   └── services/        # Capa de servicios (§ App móvil: integración): config.ts, http.ts, sesion.ts, auth.ts, glucosa.ts, clasificacionGlucosa.ts, chatbot.ts y pruebas (*.test.ts). API_BASE_URL backend, NLP_API_BASE_URL servicio NLP
+│   │   │   └── RecuperacionContrasena/ # (TASK-073) RecuperacionContrasena.tsx (contenedor con el estado), PasoCorreo.tsx, PasoCodigo.tsx, PasoNuevaContrasena.tsx
+│   │   └── services/        # Capa de servicios (§ App móvil: integración): recuperacion.ts (TASK-073), config.ts, http.ts, sesion.ts, auth.ts, glucosa.ts, clasificacionGlucosa.ts, chatbot.ts y pruebas (*.test.ts). API_BASE_URL backend, NLP_API_BASE_URL servicio NLP
 │   ├── .env.example         # EXPO_PUBLIC_API_URL, EXPO_PUBLIC_NLP_URL, EXPO_PUBLIC_USE_MOCK (valores de ejemplo; el .env real no se versiona)
 │   └── app.json
 ├── backend/
 │   ├── app/                 # Backend de negocio FastAPI (monolito modular, ADR-0001; el ML y el chatbot son servicios aparte: ADR-0006 y ADR-0008)
 │   │   ├── api/              # Routers: auth, medicos, pacientes, administradores, registro, general, pdf
 │   │   ├── schemas/            # Modelos pydantic de entrada
-│   │   ├── services/           # Correo (OTP), caché de OTP y generación de PDF
+│   │   ├── services/           # Correo (OTP y recuperación), caché de OTP, generación de PDF y reset_service.py (TASK-072: códigos, tokens y límites de la recuperación de contraseña, en memoria)
 │   │   ├── metricas.py         # Métricas Prometheus: GET /metrics, middleware y contadores propios (ADR-0012)
 │   │   ├── models/             # (vacío, sin uso)
 │   │   ├── nlp/                # (vacío, sin uso: el chatbot vive en nlp_service/)
@@ -826,7 +896,7 @@ glucotracker/
 │   ├── tests/               # Pruebas del backend con Supabase simulado (conftest.py y test_*.py) y test_aislamiento.py (el backend no incluye ni importa el ML ni el chatbot; incluirá el contrato de reglas_ada.py vs docs/nlp/umbrales_ada_v1.json); las de ML pasaron a ml_service/tests/
 │   ├── requirements-dev.txt # Dependencias de pruebas del backend (pytest)
 │   ├── requirements.txt     # Solo del backend
-│   ├── Dockerfile           # Imagen del backend de negocio (etapas deps, test, runtime); contexto backend/
+│   ├── Dockerfile           # Imagen del backend de negocio (etapas deps, test, runtime); contexto backend/. Desde TASK-072, uvicorn con --proxy-headers y FORWARDED_ALLOW_IPS
 │   ├── .dockerignore        # Excluye ml_service/, nlp_service/, venvs, .env, etc.
 │   ├── ml_service/          # Servicio de ML independiente (ADR-0008): no importa nada de backend/app/ ni de nlp_service/; sin ingreso público; puerto de desarrollo 8002
 │   │   ├── app/
@@ -894,7 +964,8 @@ glucotracker/
 ```
 
 ## Security Design
-- Contraseñas hasheadas (ej. bcrypt) antes de persistir en T_Usuario (NFR-001).
+- Contraseñas hasheadas (ej. bcrypt) antes de persistir en T_Usuario (NFR-001). **Hallazgo (2026-12-11):** dos contraseñas del Supabase real no son bcrypt (RB-11); la recuperación de contraseña permite reemplazarlas por una hasheada.
+- Recuperación de contraseña pública con código de un solo uso, token de restablecimiento, límites y respuestas que no revelan qué correos existen (§ Recuperación de contraseña, ADR-0015).
 - Todo el tráfico entre la app móvil y el backend en Azure viaja sobre HTTPS/SSL.
 - Autenticación con JWT HS256 para médicos y pacientes, verificada en cada petición y autorizada por rol y por propiedad del recurso (§ Autenticación y autorización, ADR-0014, TASK-014a a TASK-014d). **Estado actual (TASK-014a y 014b):** el backend emite el token en `verify-otp` y protege las rutas de médico y paciente, pero solo lo exige con `AUTH_REQUIRED=true` (por defecto `false`, RB-01 en curso). Los endpoints de administración siguen sin autenticación hasta que se incluya al administrador (RB-07).
 - T_Auditoria_Endpoints registra cada llamada relevante para trazabilidad y detección de accesos indebidos.
@@ -996,3 +1067,4 @@ El servicio NLP queda **expuesto directamente a la app**, sin pasarela ni backen
 | 1.18.0 | 2026-12-04 | Compilación del APK (demostración): nueva subsección "Compilación del APK" en § App móvil. `mobile/eas.json` (perfil `preview`, APK), `android.package` `com.glucotracker.app` y plugin `expo-build-properties` con `usesCleartextTraffic` en `mobile/app.json`; nombre visible GlucoTracker. Las variables `EXPO_PUBLIC_*` se definen en EAS y se fijan al compilar. Pendiente para Azure: HTTPS y quitar el tráfico en claro. Sin cambios en backend, NLP ni ML ni en Data Models. |
 | 1.19.0 | 2026-12-04 | CI/CD (ADR-0013): nueva sección "Integración y despliegue continuos (GitHub Actions)" y workflow `.github/workflows/ci-cd.yml` (CI de los tres servicios y de la app móvil; despliegue por SSH a la VM de Azure en push a `main`). Sin cambios en backend, NLP, ML ni en Data Models. |
 | 1.20.0 | 2026-12-04 | Etapa A de seguridad, Fase 0 (solo documentación, ADR-0014): nueva sección "Autenticación y autorización" con JWT HS256 para médicos y pacientes (claims sin datos personales, 5 horas sin renovación, `Authorization: Bearer`, `JWT_SECRET` sin valor por defecto, `AUTH_REQUIRED`), matriz de endpoints confirmada contra el código (con `datosGlucosa` y `registrarAlerta` también para el médico, y comprobación de pacientes asignados por `paciente.id_medico`), respuestas 401/403, auditoría desde el token, app y NLP. Hallazgos de solo lectura: las tablas de permisos finos existen y no se usan. Open Question del esquema de autenticación resuelta; nueva sobre las tablas de permisos. Cabecera corregida (decía 1.15.1). Sin cambios en Data Models. Fases 1 a 4 sin cambio de contrato de éxito: emisión, rutas, app y NLP; en el NLP, `CHATBOT_REQUIRE_AUTH` pasa a `false` por defecto, `JWT_SECRET` propio y límite de tasa por usuario. |
+| 1.21.0 | 2026-12-11 | Recuperación de contraseña, Fase 0 (solo documentación, REQ-009, ADR-0015): nueva sección "Recuperación de contraseña" con los tres endpoints públicos `/api/password/*`, código de 6 dígitos (HMAC por arranque, 5 minutos, 5 intentos, consumido en el paso 2) y token de restablecimiento de un solo uso (SHA-256, 5 minutos, 3 envíos), política de la contraseña (12 caracteres, 72 bytes, letra y número, distinta de la actual), límites por correo, IP y global con 429, `PASSWORD_RESET_ENABLED`, eventos anónimos en `auditoria_endpoints`, uvicorn con `--proxy-headers` y la app de tres pantallas. Hallazgos de solo lectura (correo y hash en `usuario` para los tres roles, roles extra, dos contraseñas sin hash, IP del puente de Docker). Estructura de archivos y Security Design actualizados. Sin cambios en Data Models. |

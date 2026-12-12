@@ -139,6 +139,20 @@ Las pruebas automáticas (`npm test` y `docker compose --profile pruebas run --r
 - El **administrador** inicia sesión como siempre, sin token. El **modo simulado** no usa red ni token.
 - Tras este cambio, `versionCode` en `app.json` pasó de 1 a 2: hay que recompilar el APK con EAS.
 
+### Recuperación de contraseña (REQ-009, ADR-0015)
+
+- En el login, **«¿Olvidaste tu contraseña?»** abre tres pantallas (para paciente, médico y administrador; sin token ni sesión):
+  1. **Correo.** Al enviar, siempre aparece «Si el correo está registrado, te enviamos un código.», exista o no la cuenta.
+  2. **Código de 6 dígitos** (teclado numérico y autocompletado del código del sistema), con cuenta regresiva de 5:00 y «Reenviar código» deshabilitado 60 s.
+  3. **Contraseña nueva** y repetirla, con «Mostrar contraseñas» y las reglas visibles (al menos 12 caracteres, una letra y un número), que se marcan al cumplirse.
+- Al terminar vuelve al login con «Contraseña actualizada. Inicia sesión.»: **no** inicia sesión sola.
+- Si el código o el token vencen, o el servidor ya no los acepta en la pantalla 3, vuelve a la pantalla 1 con «El tiempo terminó. Pide un código nuevo.».
+- **Mensajes:** 400 «Código incorrecto o vencido.» (o la regla incumplida en la pantalla 3, o «Escribe un correo válido.» en la 1); 429 «Demasiados intentos. Espera un momento e intenta de nuevo.»; sin conexión o error del servidor, los mensajes genéricos de siempre.
+- **Privacidad:** el código y el token viven solo en el estado de la pantalla (ni almacenamiento seguro, ni parámetros de navegación, ni logs) y se borran al salir del flujo. Las rutas `/api/password/*` nunca llevan `Authorization`.
+- **Modo simulado:** sin red; cualquier correo y el código `123456`.
+- **Probar en local con el backend real:** el backend en Docker Desktop ve la misma IP para la PC y el teléfono, así que el límite por IP (5 pedidos de código y 10 verificaciones cada 15 min) se comparte entre todos. Para una prueba manual larga pon `PASSWORD_RESET_LIMITE_IP=false` en `backend/.env` y recrea el backend; el código llega por correo real (`EMAIL_USER` y `EMAIL_PASS`), así que usa cuentas de prueba.
+- Con este cambio, `versionCode` en `app.json` pasó de 2 a 3: hay que recompilar el APK con EAS.
+
 ### Qué está conectado y qué queda deshabilitado
 
 | Pantalla / flujo | Estado | Servicio |
@@ -273,6 +287,19 @@ Estables y en español, para pruebas de interfaz (p. ej. Maestro o Detox). No af
 | Login | `login-correo` | Campo de correo |
 | | `login-contrasena` | Campo de contraseña |
 | | `login-ingresar` | Botón "Iniciar sesión" |
+| | `login-olvide-contrasena` | Enlace "¿Olvidaste tu contraseña?" |
+| Recuperación de contraseña | `recuperacion-correo` | Campo de correo (paso 1) |
+| | `recuperacion-enviar` | Botón "Enviar código" |
+| | `recuperacion-codigo` | Campo del código de 6 dígitos (paso 2) |
+| | `recuperacion-verificar` | Botón "Verificar código" |
+| | `recuperacion-reenviar` | Botón "Reenviar código" (60 s) |
+| | `recuperacion-cuenta-regresiva` | Cuenta regresiva del código |
+| | `recuperacion-contrasena` | Contraseña nueva (paso 3) |
+| | `recuperacion-repetir` | Repetir la contraseña |
+| | `recuperacion-mostrar` | Mostrar u ocultar las contraseñas |
+| | `recuperacion-guardar` | Botón "Guardar contraseña" |
+| | `recuperacion-mensaje` | Aviso del flujo (frase genérica o tiempo terminado) |
+| | `recuperacion-volver` | Volver (al paso 1 o al login) |
 | | `login-error` | Mensaje de error del paso 1 (aparece bajo el correo) |
 | | `login-otp` | Campo del código de 6 dígitos |
 | | `login-verificar` | Botón "Verificar código" |

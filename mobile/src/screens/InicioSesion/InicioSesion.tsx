@@ -24,6 +24,8 @@ import { mensajeDeError } from '../../services/http';
 interface InicioSesionProps {
   onLoginSuccess: (sesion: SesionUsuario) => void;
   onNavigateRegister: () => void;
+  /** Abre la recuperación de contraseña (REQ-009). */
+  onOlvideContrasena: () => void;
   /** Mensaje informativo al abrir el login (p. ej. la sesión guardada ya no era válida). */
   aviso?: string;
 }
@@ -34,6 +36,7 @@ const sesionSimulada = (rol: UserRole): SesionUsuario => ({ id_usuario: 1, id_ro
 export const InicioSesion: React.FC<InicioSesionProps> = ({
   onLoginSuccess,
   onNavigateRegister,
+  onOlvideContrasena,
   aviso,
 }) => {
   const [email, setEmail] = useState('');
@@ -170,6 +173,19 @@ export const InicioSesion: React.FC<InicioSesionProps> = ({
           />
         )}
 
+        {paso === 'credenciales' && (
+          <TouchableOpacity
+            onPress={onOlvideContrasena}
+            activeOpacity={0.7}
+            style={styles.olvideRow}
+            accessibilityRole="link"
+            accessibilityLabel="¿Olvidaste tu contraseña?"
+            testID="login-olvide-contrasena"
+          >
+            <Text style={styles.registerLink}>¿Olvidaste tu contraseña?</Text>
+          </TouchableOpacity>
+        )}
+
         {/* Link to Register */}
         <View style={styles.registerRow}>
           <Text style={styles.noAccountText}>¿No tienes cuenta? </Text>
@@ -253,6 +269,11 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.regular,
     fontSize: 12,
     color: COLORS.textSecondary,
+  },
+  olvideRow: {
+    alignSelf: 'center',
+    marginTop: 18,
+    paddingVertical: 4,
   },
   registerRow: {
     flexDirection: 'row',

@@ -34,6 +34,7 @@ import { alTerminarLaSesion, esRecursoInexistente, mensajeDeError, MENSAJE_SESIO
 // Screens
 import { InicioSesion } from './src/screens/InicioSesion/InicioSesion';
 import { SolicitudRegistro } from './src/screens/SolicitudRegistro/SolicitudRegistro';
+import { RecuperacionContrasena } from './src/screens/RecuperacionContrasena/RecuperacionContrasena';
 import { InicioPaciente } from './src/screens/InicioPaciente/InicioPaciente';
 import { RegistroToma } from './src/screens/RegistroToma/RegistroToma';
 import { HistorialPaciente } from './src/screens/HistorialPaciente/HistorialPaciente';
@@ -51,7 +52,7 @@ import { EditarPaciente } from './src/screens/EditarPaciente/EditarPaciente';
 import { EditarMedico } from './src/screens/EditarMedico/EditarMedico';
 import { RegistroTomaMedico } from './src/screens/RegistroTomaMedico/RegistroTomaMedico';
 
-type AuthScreen = 'login' | 'register';
+type AuthScreen = 'login' | 'register' | 'recuperar';
 
 const tabInicial = (rol: UserRole): NavTabId =>
   rol === 'paciente' ? 'Inicio' : rol === 'medico' ? 'Pacientes' : 'Solicitudes';
@@ -299,7 +300,19 @@ export default function App() {
               <InicioSesion
                 onLoginSuccess={handleLoginSuccess}
                 onNavigateRegister={() => setAuthScreen('register')}
+                onOlvideContrasena={() => {
+                  setAvisoLogin('');
+                  setAuthScreen('recuperar');
+                }}
                 aviso={avisoLogin}
+              />
+            ) : authScreen === 'recuperar' ? (
+              // Recuperación de contraseña (REQ-009): al terminar vuelve al login con un aviso; no inicia sesión
+              <RecuperacionContrasena
+                onVolverAlLogin={(aviso) => {
+                  setAvisoLogin(aviso ?? '');
+                  setAuthScreen('login');
+                }}
               />
             ) : (
               <SolicitudRegistro

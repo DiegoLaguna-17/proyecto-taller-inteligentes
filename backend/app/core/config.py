@@ -49,6 +49,15 @@ class Settings(BaseSettings):
     JWT_EXPIRE_MINUTES: int = _int_env("JWT_EXPIRE_MINUTES", 300)
     # Apagado por defecto: el backend emite el token pero no lo exige, para no dejar sin acceso a la app ya instalada.
     AUTH_REQUIRED: bool = _bool_env("AUTH_REQUIRED", False)
+
+    # Recuperación de contraseña (ADR-0015). Con PASSWORD_RESET_ENABLED=false los tres endpoints responden 404.
+    PASSWORD_RESET_ENABLED: bool = _bool_env("PASSWORD_RESET_ENABLED", True)
+    # Tope de correos de recuperación enviados por hora, para proteger la cuota del correo emisor.
+    PASSWORD_RESET_MAX_CORREOS_HORA: int = _int_env("PASSWORD_RESET_MAX_CORREOS_HORA", 30)
+    # Límites por IP: se pueden apagar si el backend no ve la IP real (sin proxy de confianza ve la del puente de Docker).
+    PASSWORD_RESET_LIMITE_IP: bool = _bool_env("PASSWORD_RESET_LIMITE_IP", True)
+    # Lo usa uvicorn (--forwarded-allow-ips, ver Dockerfile); aquí solo se comprueba que no sea "*" (verificar_forwarded).
+    FORWARDED_ALLOW_IPS: str = os.getenv("FORWARDED_ALLOW_IPS", "")
     PORT: int = int(os.getenv("PORT", "3000"))
     EMAIL_USER: str = os.getenv("EMAIL_USER", "")
     EMAIL_PASS: str = os.getenv("EMAIL_PASS", "")
@@ -66,3 +75,9 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+
+def verificar_forwarded(cfg: Settings = settings) -> None:
+    """ADR-0015: con "*" cualquiera podría falsificar X-Forwarded-For y saltarse los límites por IP. El backend no arranca."""
+    if "*" in (cfg.FORWARDED_ALLOW_IPS or ""):
+        raise RuntimeError("FORWARDED_ALLOW_IPS no puede contener '*': usa la IP explícita del proxy de confianza.")

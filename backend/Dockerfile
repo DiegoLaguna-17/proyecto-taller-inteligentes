@@ -37,4 +37,6 @@ FROM deps AS runtime
 COPY --chown=app:app app ./app
 USER app
 EXPOSE 8000
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# --proxy-headers: la IP del cliente solo se toma de X-Forwarded-For si viene de FORWARDED_ALLOW_IPS (por defecto
+# 127.0.0.1; nunca "*", ADR-0015). Los limites por IP de la recuperacion de contrasena dependen de esto.
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips \"${FORWARDED_ALLOW_IPS:-127.0.0.1}\""]

@@ -6,6 +6,7 @@ import {
   StyleSheet,
   TouchableOpacity,
   KeyboardTypeOptions,
+  TextInputProps,
 } from 'react-native';
 import { COLORS } from '../utils/colors';
 import { FONTS } from '../utils/typography';
@@ -31,6 +32,11 @@ interface InputFieldProps {
   testID?: string;
   /** Identificador del mensaje de error (por defecto `${testID}-error`). */
   errorTestID?: string;
+  /** Autocompletado del sistema (p. ej. 'oneTimeCode', 'newPassword'). Opcional. */
+  textContentType?: TextInputProps['textContentType'];
+  autoComplete?: TextInputProps['autoComplete'];
+  /** Si se indica, controla el ocultado desde fuera (sin el botón propio de isPassword). */
+  secureTextEntry?: boolean;
 }
 
 export const InputField: React.FC<InputFieldProps> = ({
@@ -50,6 +56,9 @@ export const InputField: React.FC<InputFieldProps> = ({
   maxLength,
   testID,
   errorTestID,
+  textContentType,
+  autoComplete,
+  secureTextEntry,
 }) => {
   const [showPassword, setShowPassword] = useState(false);
 
@@ -85,7 +94,9 @@ export const InputField: React.FC<InputFieldProps> = ({
           onChangeText={onChangeText}
           placeholder={placeholder}
           placeholderTextColor={COLORS.textMuted}
-          secureTextEntry={isPassword && !showPassword}
+          secureTextEntry={secureTextEntry ?? (isPassword && !showPassword)}
+          textContentType={textContentType}
+          autoComplete={autoComplete}
           keyboardType={keyboardType}
           autoCapitalize={autoCapitalize}
           editable={editable}
