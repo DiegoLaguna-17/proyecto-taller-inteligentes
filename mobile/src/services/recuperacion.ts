@@ -164,6 +164,12 @@ export function tiempoTerminado(e: EstadoRecuperacion): EstadoRecuperacion {
   return { ...estadoInicial(MENSAJE_TIEMPO_TERMINADO), correo: e.correo };
 }
 
+/** «Volver» o «atrás» desde el paso 2 o 3: vuelve al paso 1 sin código ni token (nunca a un paso cuyo código ya
+ * se consumió). Conserva solo el correo escrito. */
+export function retrocederRecuperacion(e: EstadoRecuperacion): EstadoRecuperacion {
+  return { ...estadoInicial(), correo: e.correo };
+}
+
 /** Segundos que faltan hasta `instante` (0 si ya pasó). */
 export function segundosRestantes(instante: number, ahora: number): number {
   return Math.max(0, Math.ceil((instante - ahora) / 1000));

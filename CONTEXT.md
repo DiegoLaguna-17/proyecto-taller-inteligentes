@@ -1,13 +1,13 @@
 # CONTEXT.md
 > GlucoTracker — Live session journal
-> Last updated: 2026-12-11 — Session 34
+> Last updated: 2026-12-12 — Session 35
 
 ## ⚡ Resume from here
 
-**Active task:** TASK-072 a TASK-074 — Recuperación de contraseña (REQ-009, ADR-0015). Fases 0 a 3 hechas por Claude y sin commitear (TASK-072 y 073 [x]; TASK-074 [~]). **Pendiente del usuario:** la prueba manual de punta a punta con cuentas de prueba de los tres roles y el correo real (lista en tasks.md TASK-074 y en el resumen de la sesión), compilar el APK `versionCode` 3 y un único commit. Parar al final de cada fase. La Etapa A del JWT (TASK-014) ya está en `main` (commit «feat: Implementacion JWT»).
-**Phase:** Phase 4: Capa de API (seguridad)
-**Status:** in progress — Fase 3 de la recuperación: verificación en local hecha; falta la prueba manual del usuario. Backend 482 pruebas, móvil 268
-**Blocker (if any):** ninguno. Pendientes aparte: TASK-017h (perfil clínico) y las dos contraseñas sin hash del Supabase real (RB-11).
+**Active task:** TASK-075 a TASK-077 — Teclado y botón «atrás» de Android (REQ-010, ADR-0016), rama `ui/teclado-y-atras`. Fases 0 a 3 hechas y sin commitear (TASK-075, 076 y 078 [x]; TASK-077 [~]). **Pendiente del usuario:** compilar el APK `versionCode` 4 y recorrer la lista de `mobile/README.md` § Verificación manual en la tablet y el teléfono; después, los commits. TASK-078 (sin permiso de micrófono) hecha. Parar al final de cada fase. La recuperación de contraseña ya está en `main` (TASK-074 sigue [~] a falta de la prueba manual del usuario).
+**Phase:** Phase 5: Frontend Móvil (UI/UX)
+**Status:** in progress — Fase 3 cerrada por Claude; falta la verificación en dispositivo. Móvil 300 pruebas
+**Blocker (if any):** ninguno. En `mobile/app.json` se conserva el `projectId` de EAS (cambio del usuario) y se quitó `RECORD_AUDIO` (TASK-078).
 
 > On session start: read this file first, then requirements.md,
 > design.md, and tasks.md. Do not ask what to work on — resume
@@ -19,6 +19,10 @@
 
 | # | Date | What was done | Files changed |
 |---|---|---|---|
+| 35 | 2026-12-12 | Cierre, Fase 3 (TASK-077, [~]): documentación alineada, `versionCode` 4, lista de verificación manual en `mobile/README.md`, RT-07 actualizado. | mobile/app.json, mobile/README.md, design.md, docs/adr/0016, docs/risks.md, tasks.md, CONTEXT.md |
+| 35 | 2026-12-12 | Botón atrás, Fase 2 (TASK-076): `utils/navegacionAtras.ts` (13 pruebas), único `BackHandler` en `App.tsx` con las acciones de las flechas, pasos informados por login y recuperación, `retrocederRecuperacion`, `onRequestClose` en los 7 modales, README. Móvil 300. | mobile/App.tsx, mobile/README.md, mobile/src/utils/navegacionAtras{,.test}.ts, mobile/src/services/recuperacion.ts, mobile/src/screens/{InicioSesion,RecuperacionContrasena}, los 7 modales, design.md, docs/adr/0016, tasks.md, CONTEXT.md |
+| 35 | 2026-12-12 | Teclado, Fase 1 (TASK-075) y TASK-078: `utils/teclado.ts` (19 pruebas), `useAlturaTeclado`, `PantallaConTeclado`, 11 pantallas migradas, barra inferior oculta con el teclado en Android, `InputField` con desplazamiento al enfocar; `app.json` sin `RECORD_AUDIO` y `expo-image-picker` con `microphonePermission: false`. Móvil 287. | mobile/App.tsx, mobile/app.json, mobile/src/utils/teclado{,.test}.ts, mobile/src/shared/{useAlturaTeclado.ts,PantallaConTeclado.tsx,InputField.tsx}, mobile/src/screens/{ChatBot,AlertasMedico/components/ResponderAlertaModal,InicioSesion,SolicitudRegistro,RecuperacionContrasena,EditarPaciente,EditarMedico,RegistroToma,RegistroTomaMedico,PacientesMedico,UsuariosAdmin}, design.md, tasks.md, CONTEXT.md |
+| 35 | 2026-12-12 | Teclado y botón «atrás», Fase 0 (solo documentación): rama `ui/teclado-y-atras` desde `main`; auditoría verificada en el código (*edge-to-edge* sin `softwareKeyboardLayoutMode`, cinco `KeyboardAvoidingView` inertes en Android y el del chatbot sin descontar la barra inferior, ningún `BackHandler`, 4 de 7 `<Modal>` sin `onRequestClose`, pasos internos en el login y la recuperación); inventarios y decisión en ADR-0016; REQ-010, design.md 1.22.0, TASK-075 a 077, RT-07. Sin código. | requirements.md, design.md, tasks.md, docs/risks.md, docs/adr/0016-teclado-y-boton-atras.md, CONTEXT.md |
 | 34 | 2026-12-11 | Recuperación de contraseña, Fase 3 (TASK-074, [~]): backend recreado; contra el backend real, paso 1 genérico y fila anónima de auditoría válida, límites 429 con `Retry-After`, espera de 60 s, interruptor 404, `AUTH_REQUIRED` true y false sin token, logs limpios; prueba nueva del fallo de auditoría (backend 482); hallazgos: IP del puente compartida en local, eventos INFO invisibles, IP en el log de acceso de uvicorn. Documentación alineada. | backend/tests/test_recuperacion.py, design.md, docs/adr/0015, tasks.md, docs/risks.md, CONTEXT.md, mobile/README.md |
 | 34 | 2026-12-11 | Recuperación de contraseña, Fase 2 (TASK-073): `recuperacion.ts`, tres pantallas y enlace en el login, aviso al volver, `InputField` ampliado, sin `Authorization` en `/api/password/*`, `enmascarar` ampliado, modo simulado, `versionCode` 3; 23 pruebas (móvil 268). | mobile/{App.tsx,app.json,README.md}, mobile/src/services/{recuperacion.ts,recuperacion.test.ts,recuperacion.mock.test.ts,http.ts}, mobile/src/screens/RecuperacionContrasena/*, mobile/src/screens/InicioSesion/InicioSesion.tsx, mobile/src/shared/InputField.tsx, design.md, tasks.md, CONTEXT.md |
 | 34 | 2026-12-11 | Recuperación de contraseña, Fase 1 (TASK-072): `reset_service.py`, `api/password.py`, plantillas, política, interruptor y límites; `send_email` imprime solo la clase; `Dockerfile` con `--proxy-headers` y `FORWARDED_ALLOW_IPS` nunca `*`; valor guardado sin bcrypt = «no coincide»; 62 pruebas (backend 481). | backend/app/{main.py,api/password.py,services/reset_service.py,services/email_service.py,core/config.py}, backend/{Dockerfile,.env.example}, backend/tests/test_recuperacion.py, design.md, docs/adr/0015, tasks.md, docs/risks.md, CONTEXT.md |

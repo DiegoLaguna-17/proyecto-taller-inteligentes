@@ -139,6 +139,49 @@ Las pruebas automáticas (`npm test` y `docker compose --profile pruebas run --r
 - El **administrador** inicia sesión como siempre, sin token. El **modo simulado** no usa red ni token.
 - Tras este cambio, `versionCode` en `app.json` pasó de 1 a 2: hay que recompilar el APK con EAS.
 
+### Teclado en pantalla (REQ-010, ADR-0016)
+
+En Android el teclado ya no tapa el campo que estás escribiendo ni el botón principal: cada pantalla deja abajo justo el espacio que ocupa el teclado y, en los formularios, se desplaza sola hasta el campo enfocado (y hasta el botón «Guardar» si cabe). En el chatbot, el campo de mensaje sube sobre el teclado y la conversación vuelve al último mensaje. En las pestañas, la barra inferior se oculta mientras el teclado está abierto. En iOS no hay cambios. Lo resuelve `src/shared/PantallaConTeclado.tsx` con la lógica pura de `src/utils/teclado.ts`, sin dependencias nativas.
+
+### Verificación manual en dispositivo (TASK-077)
+
+Con el APK de `versionCode` 4 (o Expo Go). Marca cada punto en la **tablet Samsung** y en un **teléfono**, con **Samsung Keyboard** y con **Gboard**.
+
+**a. Teclado.** En cada pantalla: el campo enfocado y el botón principal se ven; sin saltos al abrir y cerrar el teclado; nada queda bajo la barra de gestos o los botones de Android.
+- [ ] Chatbot: el campo y el botón enviar sobre el teclado; la conversación en el último mensaje al abrir el teclado y al enviar; la barra inferior se oculta y vuelve al cerrar el teclado.
+- [ ] Login: correo y contraseña, y el código de 6 dígitos.
+- [ ] Solicitar registro: paciente y médico, hasta los últimos campos y «Enviar».
+- [ ] Recuperar contraseña: correo, código y contraseña nueva (con «Guardar contraseña» visible).
+- [ ] Editar perfil de paciente y de médico (los últimos campos y «Guardar cambios»).
+- [ ] Registrar toma: paciente (valor) y médico (valor y observaciones).
+- [ ] Responder alerta (ventana): la hoja sube sobre el teclado y «Enviar respuesta» se ve.
+- [ ] Buscadores de Pacientes (médico) y Usuarios (administrador): los resultados se ven y se desplazan sobre el teclado.
+
+**b. Botón atrás de Android** (con los tres botones y con el gesto):
+- [ ] Desde cada pantalla secundaria (registrar toma, editar perfil, editar médico, detalle de paciente, registrar toma por un paciente, detalle de solicitud): vuelve como la flecha.
+- [ ] Desde cada ventana (confirmar toma, resultado, responder alerta y su confirmación, editar usuario y su confirmación, elegir paciente en reportes, solicitud enviada, mensajes de guardar y de resultado): se cierra como su botón.
+- [ ] Recuperar contraseña: desde el código y desde la contraseña nueva vuelve al paso 1 sin código; desde el paso 1, al login.
+- [ ] Desde «Solicitar registro» y desde el código del login: vuelve al login o a correo y contraseña.
+- [ ] Desde una pestaña secundaria: vuelve a la pestaña de inicio del rol.
+- [ ] En la raíz (login, o pestaña de inicio con sesión): aparece «Presiona otra vez para salir» y la segunda pulsación en 2 s sale; con más de 2 s vuelve a avisar.
+- [ ] Salir con el doble toque **no** cierra la sesión: al reabrir la app sigues dentro.
+- [ ] La flecha atrás de la app funciona igual que antes en todas las pantallas.
+
+**c. Cerrar sesión**
+- [ ] Cerrar sesión y volver a entrar (con cada rol): el botón atrás sigue el orden de arriba y no queda en un estado raro (no sale de golpe ni vuelve a una pantalla de la sesión anterior).
+
+### Botón «atrás» de Android (REQ-010, ADR-0016)
+
+El botón o gesto «atrás» de Android hace lo mismo que la flecha atrás de la app (la flecha no cambia). En iOS no hay cambios. Orden, de lo más específico a lo menos:
+
+1. **Ventana o diálogo abierto:** lo cierra como su botón («Cancelar», «Cerrar» o «Aceptar»). Durante una confirmación con su propio paso (responder alerta, activar cuenta), vuelve al paso anterior de la ventana. Mientras se guarda o se envía, no hace nada.
+2. **Pantalla secundaria** (registrar toma, editar perfil, detalle de paciente, registrar toma por un paciente, detalle de solicitud…): vuelve atrás como su flecha. Desde «registrar toma» del médico vuelve al detalle del paciente.
+3. **Inicio de sesión:** desde el código de 6 dígitos vuelve a correo y contraseña; desde «Solicitar registro», al login. **Recuperar contraseña:** desde el código o la contraseña nueva vuelve al paso 1 y borra el código y el token (nunca vuelve a un paso cuyo código ya se usó); desde el paso 1, al login.
+4. **Pestaña que no es la de inicio:** vuelve a la de inicio (Inicio, Pacientes o Solicitudes, según el rol).
+5. **Pantalla de inicio o login:** la primera pulsación muestra «Presiona otra vez para salir»; la segunda, dentro de 2 segundos, cierra la app **sin cerrar la sesión**.
+
+Mientras la app restaura la sesión al abrirse, el «atrás» no hace nada. Al cerrar sesión (o si el servidor la termina) se vuelve al login y el contador de la doble pulsación se reinicia.
+
 ### Recuperación de contraseña (REQ-009, ADR-0015)
 
 - En el login, **«¿Olvidaste tu contraseña?»** abre tres pantallas (para paciente, médico y administrador; sin token ni sesión):

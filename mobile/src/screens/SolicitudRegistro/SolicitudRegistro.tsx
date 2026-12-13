@@ -5,9 +5,8 @@ import {
   StyleSheet,
   TouchableOpacity,
   ScrollView,
-  KeyboardAvoidingView,
-  Platform,
 } from 'react-native';
+import { PantallaConTeclado } from '../../shared/PantallaConTeclado';
 import { Icon } from '../../shared/Icon';
 import { InputField } from '../../shared/InputField';
 import { CustomButton } from '../../shared/CustomButton';
@@ -56,15 +55,30 @@ export const SolicitudRegistro: React.FC<SolicitudRegistroProps> = ({
   };
 
   return (
-    <KeyboardAvoidingView
+    <PantallaConTeclado
+      modo="scroll"
       style={styles.keyboardContainer}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      contentContainerStyle={styles.scrollContainer}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+      despues={
+        <>
+          {/* Success Modal */}
+      <SuccessModal
+        visible={isSuccessModalVisible}
+        descripcion={
+          role === 'Paciente'
+            ? 'Tu solicitud fue registrada correctamente. Si no puedes iniciar sesión todavía, tu cuenta puede estar pendiente de aprobación.'
+            : 'Tu solicitud fue registrada correctamente. Si aún no puedes iniciar sesión, tu cuenta puede estar pendiente de aprobación de un administrador.'
+        }
+        onClose={() => {
+          setIsSuccessModalVisible(false);
+          onBackToLogin();
+        }}
+      />
+        </>
+      }
     >
-      <ScrollView
-        contentContainerStyle={styles.scrollContainer}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
         {/* Brand Bar */}
         <View style={styles.brandRow}>
           <Icon name="logoDrop" size={20} color={COLORS.primary} />
@@ -94,22 +108,7 @@ export const SolicitudRegistro: React.FC<SolicitudRegistroProps> = ({
           <Icon name="arrowLeft" size={16} color={COLORS.primary} />
           <Text style={styles.backText}>Volver a Iniciar sesión</Text>
         </TouchableOpacity>
-      </ScrollView>
-
-      {/* Success Modal */}
-      <SuccessModal
-        visible={isSuccessModalVisible}
-        descripcion={
-          role === 'Paciente'
-            ? 'Tu solicitud fue registrada correctamente. Si no puedes iniciar sesión todavía, tu cuenta puede estar pendiente de aprobación.'
-            : 'Tu solicitud fue registrada correctamente. Si aún no puedes iniciar sesión, tu cuenta puede estar pendiente de aprobación de un administrador.'
-        }
-        onClose={() => {
-          setIsSuccessModalVisible(false);
-          onBackToLogin();
-        }}
-      />
-    </KeyboardAvoidingView>
+      </PantallaConTeclado>
   );
 };
 

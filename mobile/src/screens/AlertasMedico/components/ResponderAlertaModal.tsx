@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { View, Text, TextInput, StyleSheet, Modal, ScrollView, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, Text, TextInput, StyleSheet, Modal, ScrollView } from 'react-native';
 import { ClassificationBadge } from '../../../shared/ClassificationBadge';
+import { PantallaConTeclado } from '../../../shared/PantallaConTeclado';
 import { CustomButton } from '../../../shared/CustomButton';
 import { COLORS } from '../../../utils/colors';
 import { FONTS } from '../../../utils/typography';
@@ -62,12 +63,18 @@ export const ResponderAlertaModal: React.FC<ResponderAlertaModalProps> = ({ aler
   };
 
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        style={styles.overlay}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        testID="alertas-modal"
-      >
+    // «Atrás» de Android (ADR-0016): en la confirmación, como «Revisar» (nada mientras se envía); si no, como «Cerrar»
+    <Modal
+      visible
+      transparent
+      animationType="slide"
+      onRequestClose={() => {
+        if (!confirmando) return onClose();
+        if (!enviando) setConfirmando(false);
+      }}
+    >
+      {/* La hoja sube sobre el teclado en Android (ADR-0016); en iOS, como antes */}
+      <PantallaConTeclado modo="fijo" style={styles.overlay} testID="alertas-modal">
         <View style={styles.card}>
           <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             <View style={styles.headerRow}>
@@ -131,7 +138,7 @@ export const ResponderAlertaModal: React.FC<ResponderAlertaModalProps> = ({ aler
             )}
           </ScrollView>
         </View>
-      </KeyboardAvoidingView>
+      </PantallaConTeclado>
     </Modal>
   );
 };

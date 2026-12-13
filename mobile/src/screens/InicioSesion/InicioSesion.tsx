@@ -1,13 +1,12 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
   ScrollView,
-  KeyboardAvoidingView,
-  Platform,
 } from 'react-native';
+import { PantallaConTeclado } from '../../shared/PantallaConTeclado';
 import { Icon } from '../../shared/Icon';
 import { LoginForm } from './components/LoginForm';
 import { OtpForm } from './components/OtpForm';
@@ -20,12 +19,15 @@ import { UserRole } from '../../utils/tipos';
 import { USE_MOCK } from '../../services/config';
 import { iniciarSesion, verificarOtp, SesionUsuario } from '../../services/auth';
 import { mensajeDeError } from '../../services/http';
+import type { RegistroAtras } from '../../utils/navegacionAtras';
 
 interface InicioSesionProps {
   onLoginSuccess: (sesion: SesionUsuario) => void;
   onNavigateRegister: () => void;
   /** Abre la recuperación de contraseña (REQ-009). */
   onOlvideContrasena: () => void;
+  /** Informa a App.tsx el paso (credenciales u otp) y el «Volver» del código, para el botón atrás (ADR-0016). */
+  onRegistrarAtras?: (registro: RegistroAtras | null) => void;
   /** Mensaje informativo al abrir el login (p. ej. la sesión guardada ya no era válida). */
   aviso?: string;
 }
@@ -37,6 +39,7 @@ export const InicioSesion: React.FC<InicioSesionProps> = ({
   onLoginSuccess,
   onNavigateRegister,
   onOlvideContrasena,
+  onRegistrarAtras,
   aviso,
 }) => {
   const [email, setEmail] = useState('');
@@ -121,21 +124,25 @@ export const InicioSesion: React.FC<InicioSesionProps> = ({
     setErrorMessage('');
   };
 
+  // Botón atrás de Android (ADR-0016): en el paso del código hace lo mismo que «Volver» (deshabilitado mientras carga)
+  useEffect(() => {
+    onRegistrarAtras?.({ paso: paso === 'otp' ? 'otp' : 'credenciales', volver: cargando ? () => {} : handleVolver });
+  }, [paso, cargando]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => onRegistrarAtras?.(null), []); // eslint-disable-line react-hooks/exhaustive-deps
+
   const handleQuickSelect = (role: UserRole) => {
     // Modo simulado: acceso rápido por rol (solo con EXPO_PUBLIC_USE_MOCK=true)
     onLoginSuccess(sesionSimulada(role));
   };
 
   return (
-    <KeyboardAvoidingView
+    <PantallaConTeclado
+      modo="scroll"
       style={styles.keyboardContainer}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      contentContainerStyle={styles.scrollContainer}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
     >
-      <ScrollView
-        contentContainerStyle={styles.scrollContainer}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
         {/* Logo and Brand */}
         <View style={styles.headerSection}>
           <View style={styles.logoBadge}>
@@ -200,8 +207,7 @@ export const InicioSesion: React.FC<InicioSesionProps> = ({
 
         {/* Quick Test Helper for Expo Go: solo en modo simulado */}
         {USE_MOCK && <RoleQuickSelect onSelectRole={handleQuickSelect} />}
-      </ScrollView>
-    </KeyboardAvoidingView>
+      </PantallaConTeclado>
   );
 };
 

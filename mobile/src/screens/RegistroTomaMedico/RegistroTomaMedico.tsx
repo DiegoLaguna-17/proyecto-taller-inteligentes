@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, ActivityIndicator } from 'react-native';
+import { PantallaConTeclado, RefVista } from '../../shared/PantallaConTeclado';
 import { TopHeader } from '../../shared/TopHeader';
 import { Icon } from '../../shared/Icon';
 import { CustomButton } from '../../shared/CustomButton';
@@ -41,6 +42,7 @@ interface RegistroTomaMedicoProps {
 const dos = (n: number) => String(n).padStart(2, '0');
 
 export const RegistroTomaMedico: React.FC<RegistroTomaMedicoProps> = ({ paciente, idMedico, onBack, onGuardado }) => {
+  const refBotonPrincipal = useRef<RefVista>(null);
   const { esc } = useMedidas();
   const [valor, setValor] = useState('');
   const [observaciones, setObservaciones] = useState('');
@@ -143,7 +145,10 @@ export const RegistroTomaMedico: React.FC<RegistroTomaMedicoProps> = ({ paciente
     <View style={styles.container}>
       <TopHeader title="Registrar Toma" showBack onBack={onBack} />
 
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+      <PantallaConTeclado
+      refBotonPrincipal={refBotonPrincipal}
+        modo="scroll"
+        evitarTecladoIos={false} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         {/* Deja claro que la lectura se registra POR el paciente */}
         <View style={styles.banner} testID="medico-toma-paciente">
           <View style={styles.iconCircle}>
@@ -194,17 +199,20 @@ export const RegistroTomaMedico: React.FC<RegistroTomaMedicoProps> = ({ paciente
               </View>
             ) : null}
 
-            <CustomButton
-              title="Guardar toma"
-              onPress={handleSave}
-              iconLeft="check"
-              size="lg"
-              style={styles.saveBtn}
-              testID="medico-toma-enviar"
-            />
+            {/* Botón principal: el envoltorio lo deja a la vista junto al campo enfocado si cabe (ADR-0016) */}
+            <View ref={refBotonPrincipal} collapsable={false}>
+              <CustomButton
+                title="Guardar toma"
+                onPress={handleSave}
+                iconLeft="check"
+                size="lg"
+                style={styles.saveBtn}
+                testID="medico-toma-enviar"
+              />
+            </View>
           </>
         )}
-      </ScrollView>
+      </PantallaConTeclado>
 
       <ModalMensaje
         visible={showConfirm}

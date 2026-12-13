@@ -1,5 +1,5 @@
 # requirements.md
-> GlucoTracker — Version 1.3.0 — 2026-12-11
+> GlucoTracker — Version 1.4.0 — 2026-12-12
 
 ## Overview
 GlucoTracker es una aplicación móvil para el monitoreo continuo de niveles de glucosa en pacientes con diabetes. Integra un modelo de Machine Learning que estima, para cada registro de glucosa, la probabilidad de hipoglucemia (información visible solo al médico, no diagnóstica ni disparadora de alertas), notifica en tiempo real a los médicos ante registros clasificados como críticos según umbrales clínicos, y ofrece un chatbot asistente para resolver consultas del paciente sobre diabetes, nutrición y uso de la app.
@@ -32,6 +32,10 @@ GlucoTracker es una aplicación móvil para el monitoreo continuo de niveles de 
 - **REQ-006**: El Paciente shall poder interactuar con un chatbot integrado para consultas sobre diabetes, nutrición básica y niveles de glucosa.
   - _Acceptance_: El chatbot responde a una consulta de texto libre relacionada con diabetes y aclara explícitamente que no reemplaza el consejo médico directo.
 
+### Usabilidad de la app móvil
+- **REQ-010**: La app móvil shall mantener visibles el campo de texto enfocado y el botón principal de cada pantalla mientras el teclado en pantalla está abierto, en teléfono y en tablet, y shall usar el botón o gesto «atrás» de Android para retroceder dentro de la app en lugar de cerrarla.
+  - _Acceptance_: En ninguna pantalla ni modal el teclado tapa el campo enfocado ni el botón principal (si el contenido es largo, se desplaza hasta el campo); en el chatbot, el campo y el botón enviar quedan sobre el teclado y la conversación sigue en el último mensaje; el «atrás» de Android cierra el modal abierto, la subpantalla, el paso de autenticación o la pestaña secundaria igual que la flecha de la app, y en la raíz solo sale tras una segunda pulsación dentro de 2 segundos; al retroceder en la recuperación de contraseña no se conservan el código ni el token; sin cambios en iOS ni en el modo simulado.
+
 ### Historial y Reportes
 - **REQ-007**: El Paciente y el Médico shall poder visualizar el historial completo de niveles de glucosa (diario, semanal, mensual) mediante listas y gráficos.
   - _Acceptance_: El historial se puede filtrar por rango de fechas y se muestra tanto en formato lista como gráfico.
@@ -62,3 +66,4 @@ GlucoTracker es una aplicación móvil para el monitoreo continuo de niveles de 
 | 1.1.0 | 2026-10-24 | REQ-004 redefinido (ML-D1, aprobado por el equipo): el ML estima la probabilidad de hipoglucemia observada en el registro, visible al médico y solo informativa hasta su calibración; la clasificación Normal/Hipo/Hiper sale del alcance del ML. |
 | 1.2.0 | 2026-10-24 | Overview, Actores (Médico, Sistema) y NFR-003 alineados con REQ-004: el ML solo estima la probabilidad informativa de hipoglucemia, visible solo al médico; las alertas salen de la clasificación por umbrales clínicos del backend. Decisión del equipo. |
 | 1.3.0 | 2026-12-11 | REQ-009 (recuperación de contraseña por código al correo, para los tres roles con cuenta activa; ADR-0015). Decisión del equipo. Se numera 009 por ser el siguiente libre y se ubica junto a la autenticación. |
+| 1.4.0 | 2026-12-12 | REQ-010 (teclado que no tapa campos ni botones y botón «atrás» de Android que retrocede; ADR-0016). Decisión del equipo; refina NFR-004 para la app móvil. |

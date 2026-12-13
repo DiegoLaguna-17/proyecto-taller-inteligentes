@@ -34,7 +34,17 @@ export const ModalMensaje: React.FC<ModalMensajeProps> = ({
   children,
 }) => {
   return (
-    <Modal visible={visible} transparent animationType="fade">
+    // «Atrás» de Android (ADR-0016): como su botón de cancelar si lo hay; si no, como «Aceptar» (diálogo de resultado);
+    // nada mientras se procesa
+    <Modal
+      visible={visible}
+      transparent
+      animationType="fade"
+      onRequestClose={() => {
+        if (loading) return;
+        (onCancel ?? onConfirm)();
+      }}
+    >
       <View style={styles.overlay} testID={testIDPrefix}>
         <View style={styles.card}>
           <ScrollView style={styles.cuerpo} contentContainerStyle={styles.cuerpoContenido} showsVerticalScrollIndicator={false}>
