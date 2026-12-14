@@ -2,6 +2,8 @@
 
 ## 1. Resumen del proyecto
 
+> **Proyecto cerrado (2026-12-14).** El sistema quedó desplegado y verificado: backend y chatbot por HTTPS en una VM de Azure y la app Android (APK `versionCode` 5). Resumen final, limitaciones y cómo reconstruirlo en [`docs/estado-final.md`](docs/estado-final.md).
+
 GlucoTracker es una plataforma de monitoreo y análisis inteligente de glucosa dirigida a pacientes y médicos, construida bajo un enfoque de *Spec Driven Development* (ver `requirements.md`, `design.md` y `tasks.md` en la raíz del repositorio). El sistema registra y centraliza mediciones de glucosa, y ofrece dos componentes de Inteligencia Artificial complementarios (ver `docs/product_goal.md`):
 
 - **Modelo de riesgo de hipoglucemia (ML):** un modelo de Regresión Logística (ADR-0007) que estima, a partir de una lectura de glucosa y el perfil clínico del paciente, la probabilidad de hipoglucemia observada en el registro (REQ-004). Es **informativa**, visible solo al médico, y **no dispara alertas**. Es un modelo **experimental**: la validación cruzada muestra que no supera el azar con los datos disponibles (`docs/model_baseline.md` §4.1). Vive en el servicio independiente `backend/ml_service/`, sin ingreso público y llamado solo por el backend (ADR-0008); el backend de negocio no contiene código de ML. No clasifica lecturas: la clasificación Normal/Hipo/Hiper con umbrales ADA, que es la que dispara las alertas al médico, está **especificada** en la lógica de negocio del backend (`backend/app/core/reglas_ada.py`, TASK-012a; `design.md` § Clasificación ADA) y **aún no está implementada** (ver `docs/model_baseline.md`).
@@ -28,12 +30,12 @@ Tabla basada exclusivamente en lo que está configurado o implementado en el rep
 | Lectura de datos fuente | openpyxl | Lectura de `ShanghaiT2DM_Summary.xlsx` (`backend/ml_service/app/exportar_dataset.py`, `backend/ml_service/requirements.txt`) |
 | Persistencia del modelo | joblib | Serialización de `backend/ml_service/app/artefactos/modelo_hipoglucemia.pkl` (`backend/ml_service/app/train_baseline.py`) |
 | Generación de reportes | reportlab | Generación de reportes clínicos en PDF (REQ-008; `backend/requirements.txt`) |
-| NLP / LLM | LLM externo vía system prompting; proveedor Gemini (SDK `google-genai`) con interfaz intercambiable (ADR-0005) | Servicio independiente `backend/nlp_service/` (ADR-0006), **en implementación**: configuración, proveedores, prompt y servicio listos; el endpoint queda para TASK-018 (ver `backend/nlp_service/README.md`). Inyecta el corpus `backend/nlp_service/app/corpus/reglas_ada_v1.1.txt` en el system prompt (`docs/nlp/adr_system_prompting_vs_rag.md`, `docs/nlp/corpus_conocimiento.md`). Su clave va en `backend/nlp_service/.env` (`NLP_PROVIDER_API_KEY`), no en el backend |
+| NLP / LLM | LLM externo vía system prompting; proveedor Gemini (SDK `google-genai`) con interfaz intercambiable (ADR-0005) | Servicio independiente `backend/nlp_service/` (ADR-0006), **implementado y desplegado** (`POST /api/chatbot/consulta`, con JWT y HTTPS; ver `backend/nlp_service/README.md`). Inyecta el corpus `backend/nlp_service/app/corpus/reglas_ada_v1.1.txt` en el system prompt (`docs/nlp/adr_system_prompting_vs_rag.md`, `docs/nlp/corpus_conocimiento.md`). Su clave va en `backend/nlp_service/.env` (`NLP_PROVIDER_API_KEY`), no en el backend |
 | Mobile — lenguaje | TypeScript | `mobile/App.tsx`, `mobile/src/services/api.ts` |
 | Mobile — framework | React Native 0.75.4 + React 18.3.1 | App cliente del sistema (`mobile/package.json`) |
 | Mobile — testing / linting | Jest, ESLint | Scripts `test` y `lint` de `mobile/package.json` |
 | Cloud | Microsoft Azure | Plataforma oficial de despliegue del backend (ADR-0003) |
-| Cloud — notificaciones push (referenciado, no confirmado) | Azure Notification Hubs | Mencionado en la propuesta del proyecto (antes figuraba la variable `AZURE_NOTIFICATION_HUB_CONNECTION_STRING` en `backend/.env.example`; ningún código la lee y se retiró); el servicio específico **no está confirmado formalmente** (ver Open Questions) |
+| Aviso al médico de una alerta | Correo electrónico con `EmailService` (`backend/app/services/email_service.py`) | Cuando un paciente registra una lectura de riesgo, el backend envía un correo al médico asignado (plantillas de hipoglucemia e hiperglucemia). **No se usan notificaciones push ni Azure Notification Hubs** (la variable `AZURE_NOTIFICATION_HUB_CONNECTION_STRING` se retiró y ningún código la usaba) |
 | Control de versiones | Git / GitHub | Repositorio remoto en GitHub; flujo de revisión por Pull Request obligatorio (`docs/team_charter.md`) |
 | Gestión de proyecto | ClickUp | Seguimiento de historias de usuario, riesgos y tareas del proyecto (`docs/clickup_estructura.md`) |
 
@@ -49,7 +51,7 @@ Documentadas formalmente en `design.md` § Open Questions y reflejadas también 
 |---|---|---|---|
 | Esquema de autenticación | ¿JWT, sesiones de Supabase Auth, u OAuth? | `design.md` § Open Questions, `CONTEXT.md` § Open questions, `docs/risks.md` (RT-01) | Las librerías `python-jose` y `passlib[bcrypt]` están instaladas, pero no puede listarse "JWT" como el mecanismo de autenticación confirmado del sistema |
 | Proveedor de LLM del chatbot | **Cerrada:** Gemini con interfaz intercambiable (FakeProvider para pruebas; OpenAI diferido), decidido en `docs/adr/0005-proveedor-llm-chatbot.md` | `docs/adr/0005-proveedor-llm-chatbot.md`; Open Question del chatbot marcada como resuelta en `design.md` y `CONTEXT.md` | La tabla de tecnologías ya lista Gemini (SDK `google-genai`) como proveedor |
-| Servicio de Azure para notificaciones push | ¿Azure Notification Hubs u otro servicio? | `design.md` § Open Questions, `CONTEXT.md` § Open questions | No hay variable ni código para notificaciones push en el backend actual; la decisión sigue sin confirmarse formalmente en `design.md` |
+| Notificaciones al médico | **Resuelta (2026-12-14):** correo con `EmailService`; no se usa Azure Notification Hubs ni push | `design.md` § Open Questions | Ninguno: la tabla de tecnologías ya refleja el correo |
 | Algoritmo de ML baseline | **Cerrada:** ADR-0004 (Árbol de Decisión/SVC) fue reemplazado por ADR-0007 (Regresión Logística + SMOTE-NC), que coincide con el código. El modelo es experimental: no supera el azar con los datos actuales | `docs/adr/0007-regresion-logistica-baseline.md`; `docs/model_baseline.md` §4.1 | La tabla de tecnologías lista scikit-learn e imbalanced-learn sin discrepancia entre documentos |
 | Validación de matrícula médica | ¿Contra un registro externo o solo validación de formato? | `design.md` § Open Questions, `CONTEXT.md` § Open questions | No tiene impacto sobre tecnologías de la tabla (es una regla de negocio, no una elección de stack) |
 
@@ -241,7 +243,7 @@ docker compose exec -T backend python -c "import urllib.request; print(urllib.re
 - `backend/.env` solo debe tener las variables del backend. Si tiene `NLP_PROVIDER_API_KEY`, esa clave llegaría al contenedor del backend sin necesitarla: quítala de ahí (va solo en `backend/nlp_service/.env`).
 - Los límites por IP (chatbot y recuperación de contraseña) usan la IP del cliente. `FORWARDED_ALLOW_IPS` es un valor fijo en `docker-compose.yml` (`127.0.0.1,10.250.250.2`, la IP fija de Caddy, ADR-0017): por HTTPS se ve la IP real; por 8000/8001 directos, todos comparten la de Docker.
 - HTTPS en la VM: servicio `caddy` (perfil `https`, `deploy/caddy/Caddyfile`), activado con `COMPOSE_PROFILES=https` en `backend/.env`. En desarrollo no arranca. Pasos en `docs/despliegue-azure.md` § 10.
-- El backend de negocio todavía no exige autenticación (ver `docs/risks.md`, RB-01): no lo expongas públicamente con datos reales.
+- Autenticación: JWT para médicos y pacientes (ADR-0014), exigido en el despliegue con `AUTH_REQUIRED=true` y `CHATBOT_REQUIRE_AUTH=true`. Las rutas de administración siguen **sin token** (RB-07, aceptado al cierre).
 
 ### Monitoreo con Prometheus y Grafana (ADR-0012)
 
@@ -265,19 +267,19 @@ Para comprobar que las alertas funcionan: `docker compose stop nlp_service` y, t
 
 Las métricas no llevan datos personales ni clínicos: la ruta se registra como plantilla (`/api/pacientes/{id}`) y nunca se guarda el texto de las consultas del chatbot. Se apagan con `METRICS_ENABLED=false`.
 
-### Hacia Azure (TASK-002 y TASK-002b)
-Las imágenes `runtime` son el artefacto de despliegue (ADR-0003). **Se reutiliza:** los tres Dockerfile, los `healthcheck` sobre `/health`, la configuración solo por variables de entorno, el usuario no root y el volumen para el modelo (en Azure sería un Azure Files o una imagen de datos aparte). **Falta:** elegir App Service o Container Apps, el registro de imágenes (por ejemplo Azure Container Registry), el ingreso interno del servicio de ML (sin IP pública, alcanzable solo desde el backend), los secretos (Key Vault o variables del servicio) y la IP del ingress para `FORWARDED_ALLOW_IPS`.
+### Despliegue en Azure
+El sistema se desplegó en una máquina virtual de Azure con este mismo `docker-compose.yml`, más Caddy para HTTPS (perfil `https`, ADR-0017), y se actualiza desde GitHub Actions (ADR-0013). Los pasos completos están en [`docs/despliegue-azure.md`](docs/despliegue-azure.md).
 
 ## 5. Estado del componente NLP (chatbot educativo)
 
-El componente de chatbot está actualmente en etapa de **especificación de diseño y metodología de evaluación**, no cuenta todavía con un script de ejecución ni resultados medidos en este repositorio. Lo que existe documentado es:
+El chatbot está **implementado y desplegado** como servicio independiente (`backend/nlp_service/`), con JWT, límites y HTTPS, y se verificó en el dispositivo. **No se hizo** la evaluación con el Golden Dataset v1.1 ni el script de métricas (TASK-013f y 013g, fuera de alcance al cierre). Lo que existe documentado es:
 
 - La decisión arquitectónica de usar inyección estática de contexto (system prompting) sobre un LLM externo en vez de RAG, con sus alternativas consideradas y condiciones de revisión futura (ver `docs/nlp/adr_system_prompting_vs_rag.md`).
 - La arquitectura del chatbot como servicio independiente `backend/nlp_service/`, al que la app llama directamente (ver `docs/adr/0006-nlp-servicio-independiente.md` y `design.md` § Servicio NLP (chatbot) Design).
 - El corpus de conocimiento que se inyecta en el system prompt (`backend/nlp_service/app/corpus/`, con `reglas_ada_v1.1.txt` como versión vigente) y su política de versionado (ver `docs/nlp/corpus_conocimiento.md`).
 - La metodología de evaluación propuesta: la métrica de Tasa de Adherencia Clínica, el diseño del Golden Dataset (`docs/nlp/golden_dataset.csv`, 20 preguntas en 4 categorías) y el formato esperado de `nlp_baseline_metrics.json` (ver `docs/nlp/baseline_chatbot.md`). El propio documento aclara explícitamente que "la implementación del script que ejecuta las llamadas al LLM y calcula estos valores es un paso de código separado, no cubierto aquí".
 
-No implementar TASK-010 ni TASK-013 (módulo de ML y chatbot respectivamente) sin antes consultar las Open Questions pendientes en `design.md` y en `CONTEXT.md` (ver también `CLAUDE.md`).
+TASK-010 (modelo de ML) y TASK-013 (cierre de la evaluación del chatbot) quedaron fuera de alcance al cierre del proyecto (ver tasks.md).
 
 ## 6. Estructura de carpetas relevante
 
@@ -303,12 +305,12 @@ proyecto-taller-inteligentes/
     └── *.md                               # ecosistema de datos, métricas, riesgos, team charter, etc.
 ```
 
-## 7. Próximos pasos pendientes
+## 7. Trabajo no realizado (proyecto cerrado el 2026-12-14)
 
-Recopilados de los `.md` existentes y de tasks.md:
+No habrá más desarrollo. Lo que no se hizo, y por qué, está en [`docs/estado-final.md`](docs/estado-final.md) y en tasks.md (estado `[-]`). Esta lista queda como referencia de trabajo futuro:
 
 - Validación cruzada agrupada por paciente con IC por bootstrap sobre pacientes, comparando con árbol de decisión y Random Forest (TASK-010a, ML-D2/D3). Después, calibración y umbral con revisión clínica, priorizando recall (TASK-010b, ML-D4). Hasta entonces el modelo es solo informativo (ver `docs/model_baseline.md` §5 y ADR-0007).
-- Implementar la clasificación ADA de la lógica de negocio del backend (`backend/app/core/reglas_ada.py`, TASK-012a) y las alertas que dispara (TASK-012), y migrar el modelo al servicio `backend/ml_service/` (TASK-011d/011e, ADR-0008).
+- Implementar la clasificación ADA de la lógica de negocio del backend (`backend/app/core/reglas_ada.py`, TASK-012a) y las alertas que dispara (TASK-012), (el modelo ya vive en el servicio `backend/ml_service/`, ADR-0008).
 - Conseguir datos que cubran el momento "antes de dormir", no representado en el dataset fuente actual (ver `docs/model_baseline.md` §5).
 - Reentrenar el modelo cuando existan datos reales propios de la app, dado que el dataset base (ShanghaiT2DM) no necesariamente representa a la población de usuarios de GlucoTracker (ver `docs/risks.md`, RD-01).
 - Evaluar `class_weight` (sigue sin evaluarse) o técnicas de remuestreo adicionales frente al desbalance de clases, dentro de TASK-010a (ver `docs/risks.md`, RD-02).
@@ -318,6 +320,5 @@ Recopilados de los `.md` existentes y de tasks.md:
 - Implementar el script que ejecuta las llamadas al LLM y calcula las métricas de adherencia del chatbot (`nlp_baseline_metrics.json`), descrito pero no cubierto por la metodología (ver `docs/nlp/baseline_chatbot.md` §4).
 - Considerar un filtro adicional de palabras clave sobre la salida del LLM como trabajo futuro si la adherencia en casos `adversarial` no resulta aceptable (ver `docs/nlp/baseline_chatbot.md` §6 y `docs/risks.md`, RIA-03).
 - Evaluar un modelo LLM local como trabajo futuro si la dependencia de un proveedor externo se vuelve un problema en producción (ver `docs/nlp/adr_system_prompting_vs_rag.md` y `docs/risks.md`, RIA-04).
-- Decidir y documentar por ADR el esquema de autenticación (JWT vs. Supabase Auth vs. OAuth) antes de implementar cualquier endpoint que dependa de sesión de usuario (ver `docs/risks.md`, RT-01, y `CONTEXT.md`).
 - Crear campos personalizados dedicados para "Evidencia" y "Riesgo" en ClickUp, en vez de mantenerlos solo en la descripción de las tareas (ver `docs/clickup_estructura.md` §5.3).
 - Verificar en la práctica que los PR del repositorio efectivamente declaran qué se generó con IA y qué verificación se ejecutó, conforme a `docs/team_charter.md` (ver `docs/risks.md`, RIA-05).

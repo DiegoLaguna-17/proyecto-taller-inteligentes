@@ -4,10 +4,10 @@
 
 ## ⚡ Resume from here
 
-**Active task:** TASK-079a — HTTPS con Caddy (ADR-0017), rama `https-caddy`. Fases 0 y 1 hechas, sin commitear. **Pendiente del usuario:** pasos a–e de `docs/despliegue-azure.md` § 10 (VM, merge, verificación, APK `versionCode` 5 y cierre de 8000/8001).
-**Phase:** Phase 5: Frontend Móvil (cerrada) — pendiente la Etapa B de seguridad
+**Active task:** ninguna. **Proyecto cerrado el 2026-12-14**: el sistema quedó desplegado y verificado y se apaga después del cierre. Resumen en `docs/estado-final.md`.
+**Phase:** cerrado
  documentación al día (2026-12-14). Abiertas: TASK-002/002a (HTTPS → TASK-079), 025a (HTTPS y logs), 014 (ruta `/auth/login`, TASK-029), 015/016/019/020 (rutas del contrato), TASK-079 (Etapa B, sin ejecutar) y el grupo ML (sin cambios). Monitoreo (026, 026a-d) y TASK-002b cerradas.
-**Blocker (if any):** ninguno. TalkBack (lector de pantalla) sin verificar (RT-07). RB-11 (dos contraseñas sin hash, ya identificadas) sigue abierto hasta la Etapa B.
+**Blocker (if any):** ninguno. Limitaciones aceptadas: administración sin token (RB-07), Etapa B sin ejecutar, ML informativo, TalkBack sin verificar (RT-07), dos contraseñas sin hash identificadas (RB-11).
 
 > On session start: read this file first, then requirements.md,
 > design.md, and tasks.md. Do not ask what to work on — resume
@@ -19,6 +19,8 @@
 
 | # | Date | What was done | Files changed |
 |---|---|---|---|
+| 38 | 2026-12-14 | **Cierre del proyecto** (solo documentación): tasks.md con el estado `[-]` (fuera de alcance al cierre), 93 tareas en [x] y 27 en [-], ninguna en [ ] o [~]; TASK-029 en [-]: reconciliada por documentación, sin migraciones versionadas (design.md 1.24.0 § Contrato reconciliado: rutas reales y esquema de Supabase según el código), TASK-014 y 016 cerradas por esa reconciliación, TASK-015, 019 y 020 fuera de alcance por funciones reales que faltan; docs/risks.md con cada riesgo «Aceptado al cierre» o «Resuelto»; Open Questions de despliegue y de notificaciones push resueltas (el aviso al médico es por correo con `EmailService`); cabecera de tasks.md en 2.0.0; `docs/estado-final.md` nuevo; READMEs actualizados. | tasks.md, design.md, docs/risks.md, docs/estado-final.md, docs/despliegue-azure.md, README.md, mobile/README.md, CONTEXT.md |
+| 37 | 2026-12-14 | HTTPS con Caddy, cierre (verificado por el usuario en la VM y en el APK `versionCode` 5): certificados válidos, 308, `/metrics` → 404, límite por IP con la IP real, 8000/8001 cerrados en Azure, logs sin correos, tokens ni JWT. TASK-079a, 002, 002a y 025a en [x]; RB-12 resuelto. Abiertos: resto de TASK-079, RB-05 (incluye la IP en logs de uvicorn), RB-07 y RB-11. Mejora futura: 8000/8001 solo en `127.0.0.1`. | tasks.md, docs/risks.md, design.md, CONTEXT.md |
 | 37 | 2026-12-14 | HTTPS con Caddy, Fase 1 (TASK-079a, [~]): servicio `caddy` (perfil `https`), `deploy/caddy/Caddyfile`, `red_proxy` con IP fija, `FORWARDED_ALLOW_IPS` fijo, 8 pruebas de aislamiento nuevas, `.env.example`, `docs/despliegue-azure.md` § 10 (pasos a–e), `app.json` sin `usesCleartextTraffic` y `versionCode` 5; ADR-0017 aceptado, design.md 1.23.1. CI sin cambios. | docker-compose.yml, deploy/caddy/Caddyfile, backend/tests/test_aislamiento.py, .env.example, backend/.env.example, backend/nlp_service/.env.example, README.md, backend/nlp_service/README.md, mobile/app.json, mobile/README.md, docs/despliegue-azure.md, docs/adr/0017-https-con-caddy.md, design.md, tasks.md, docs/risks.md, CONTEXT.md |
 | 37 | 2026-12-14 | HTTPS con Caddy, Fase 0 (solo documentación, rama `https-caddy`): ADR-0017 (Borrador, 4 preguntas abiertas), design.md 1.23.0, TASK-079a, RB-12 «En curso». Verificado: uvicorn 0.30.6 (backend) no admite CIDR en `--forwarded-allow-ips` y 0.54.0 (NLP) sí; Compose lee `COMPOSE_PROFILES` del `--env-file`. | docs/adr/0017-https-con-caddy.md, design.md, tasks.md, docs/risks.md, CONTEXT.md |
 | 36 | 2026-12-14 | Cierre documental tras la verificación del usuario en dispositivo y en la VM: tasks.md (TASK-021 a 067, 074 y 077 en [x]; TASK-004 con criterio Expo; TASK-002c y TASK-001 cerradas; TASK-002/002a/002b y 026/026a/026b/026d reconciliadas con la VM y el túnel SSH; nueva TASK-079 de la Etapa B, sin ejecutar), RT-07 mitigado con TalkBack sin verificar, RB-11 con las cuentas identificadas. Solo documentación. | tasks.md, docs/risks.md, CONTEXT.md, mobile/README.md |
@@ -212,7 +214,7 @@ Things still to be resolved. Move to design.md once decided.
 - [ ] Autenticación backend → servicio de ML (identidad administrada, mTLS o token)
 - [ ] Regla de hiperglucemia ADA para el momento `otro`, y revisión clínica de etiquetas y cortes
 - [x] ¿El chatbot usa un LLM externo o un modelo NLP propio? → Resuelta en design.md (LLM externo + inyección estática; ADR-0005)
-- [ ] ¿Qué servicio de Azure se usará para notificaciones push?
+- [x] ¿Qué servicio de Azure se usará para notificaciones push? **Resuelta (2026-12-14):** ninguno; el aviso al médico es por correo (`EmailService`).
 - [ ] ¿Cómo se valida la matrícula médica — contra un registro externo o solo formato?
 
 ---

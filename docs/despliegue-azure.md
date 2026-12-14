@@ -10,8 +10,8 @@ Solo para la exposicion de la materia, con datos de prueba. HTTPS con Caddy qued
 3. IP publica: en la pestana Redes, crear una IP publica con asignacion **Estatica** (SKU Standard).
 4. Reglas de entrada del grupo de seguridad de red:
    - 22 (SSH): si es posible, solo desde tu IP.
-   - 8000 (backend) y 8001 (chatbot): TCP, cualquier origen. **Transitorio:** se cierran despues de instalar el
-     APK solo HTTPS (seccion 10, paso e).
+   - 8000 (backend) y 8001 (chatbot): solo durante la transicion a HTTPS. **Cerrados el 2026-12-14** (seccion 10,
+     paso e); una instalacion nueva no los necesita.
    - 80 y 443 (TCP, cualquier origen): Caddy, HTTPS con Let's Encrypt (ADR-0017, seccion 10).
    - NO abrir 8002 (ML), 9090 (Prometheus) ni 3000 (Grafana).
 

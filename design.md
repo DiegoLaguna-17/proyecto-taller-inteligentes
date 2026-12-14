@@ -1,5 +1,5 @@
 # design.md
-> GlucoTracker — Version 1.23.1 — 2026-12-14
+> GlucoTracker — Version 1.24.0 — 2026-12-14
 
 ## Architecture Overview
 El backend principal es un monolito modular en FastAPI (ver ADR-0001). Centraliza la lógica de negocio: auth, registros, la **clasificación ADA** Normal/Hipo/Hiper de cada lectura y las alertas al médico. Hay dos servicios independientes:
@@ -14,7 +14,7 @@ Cada servicio tiene su propia app FastAPI, dependencias, configuración y despli
 | Componente | Ubicación | Responsabilidad | Habla con |
 |---|---|---|---|
 | App móvil | `mobile/` | UI de paciente, médico y administrador | Backend (`API_BASE_URL`) y servicio NLP (`NLP_API_BASE_URL`) por HTTPS. **No** llama al servicio de ML |
-| Backend API | `backend/app/` | Auth, usuarios, registros, clasificación ADA, alertas (REQ-005), historial, reportes | Supabase, notificaciones push y servicio de ML (red interna) |
+| Backend API | `backend/app/` | Auth, usuarios, registros, clasificación ADA, alertas (REQ-005), historial, reportes | Supabase, correo al médico (`EmailService`) y servicio de ML (red interna) |
 | Servicio NLP | `backend/nlp_service/` | `POST /api/chatbot/consulta` (REQ-006), sin estado | LLM externo (Gemini) por HTTPS; **no** accede a Supabase |
 | Servicio de ML | `backend/ml_service/` | `POST /api/riesgo/hipoglucemia` (REQ-004): probabilidad informativa, sin estado | Nadie; solo recibe llamadas del backend. **No** accede a Supabase |
 | Supabase / PostgreSQL | gestionado | Persistencia (§ Data Models) | — |
@@ -44,7 +44,7 @@ Resumen visual del flujo de contenedores:
 [Supabase / PostgreSQL]
   |
   v
-[Notificaciones push -> dispositivo del Médico]
+[Correo al Médico (EmailService) — sin notificaciones push]
 ```
 Los servicios NLP y de ML no llaman al backend ni a Supabase. El backend no llama al servicio NLP y es el único cliente del servicio de ML.
 
@@ -70,6 +70,8 @@ Las decisiones técnicas críticas del proyecto han sido formalizadas y justific
 
 ## Data Models
 
+> **Al cierre (2026-12-14):** el esquema real, documentado tabla por tabla, está en § API › Contrato reconciliado (TASK-029). Los modelos `T_*` de abajo quedan como diseño original.
+>
 > **Estado real en Supabase (2026-10-25):** el backend de negocio usa tablas con otros nombres que las `T_*` de abajo, que siguen siendo el modelo objetivo: `usuario`, `paciente`, `medico`, `administrador`, `registro_glucosa`, `alertas`, `auditoria_endpoints`. Usa además tablas que este diseño aún no define: `seguimiento_embarazo`, `perfiles_pacientes`, `enfermedades_base`, `paciente_enfermedad`, `tratamientos`, `tratamiento_enfermedad`, `nivel_actividad_fisica`, `momento_dia`, `especialidad`, `retroalimentacion`, `Carnets_IMG` y `Matriculas_PDF`. El esquema se creó en Supabase fuera de este repositorio (no hay migraciones versionadas), así que TASK-005 a TASK-009 no se pueden verificar aquí. Este documento no se altera hasta reconciliar el esquema (TASK-029 y Open Question), porque CLAUDE.md exige actualizar design.md antes de cambiar el modelo de datos.
 
 
@@ -163,19 +165,21 @@ Las decisiones técnicas críticas del proyecto han sido formalizadas y justific
 
 ## API / Interface Design
 
+> **Al cierre del proyecto (2026-12-14, TASK-029):** esta tabla es el **contrato original**. La fuente de verdad es lo implementado: ver § Contrato reconciliado (TASK-029) más abajo, con la correspondencia ruta por ruta.
+
 | Method | Path | Auth | REQ | Description |
 |---|---|---|---|---|
 | POST | /auth/login | Público | REQ-001 | Inicio de sesión, retorna token |
 | POST | /auth/registro | Administrador | REQ-002 | Alta de paciente o médico, valida matrícula |
 | POST | /pacientes/{id}/registros-glucosa | Paciente | REQ-003 | Registrar nueva toma de glucosa |
 | POST | /api/riesgo/hipoglucemia | Sistema (interno: solo el backend, por red interna) | REQ-004 | Probabilidad informativa de hipoglucemia. **Servido por el servicio de ML**, no por el backend ni accesible desde la app (ver contrato en § Servicio de ML). Reemplaza a `GET /ml/clasificar/{registro_id}`: la clasificación ADA es lógica interna del backend y no tiene endpoint |
-| POST | /alertas | Sistema (interno) | REQ-005 | Crea alerta y dispara notificación push al médico |
+| POST | /alertas | Sistema (interno) | REQ-005 | Crea alerta y avisa al médico (contrato original decía push; en la realidad es un correo, ver § Contrato reconciliado) |
 | POST | /api/chatbot/consulta | Paciente (pendiente RT-01; ver contrato abajo) | REQ-006 | Envía consulta de texto libre al chatbot. **Servido por el servicio NLP** (`NLP_API_BASE_URL`), no por el backend |
 | GET | /pacientes/{id}/historial | Paciente, Médico | REQ-007 | Historial de glucosa filtrable por rango de fechas |
 | GET | /pacientes/{id}/reporte-pdf | Médico | REQ-008 | Genera y descarga reporte clínico en PDF |
 
 ### Estado real del backend de negocio (fusión con `adriang-backend`, 2026-10-25)
-El backend de negocio (`backend/app/`) ya tiene implementados los routers de la tabla siguiente (código de Adrian; 74 pruebas con Supabase simulado). **Sus rutas no son las de la tabla de arriba**, que sigue siendo el contrato objetivo, y hoy **no exigen autenticación**: `POST /api/login` verifica la contraseña y envía un OTP por correo (`POST /api/verify-otp`), pero no emite ningún token y ningún endpoint lo comprueba (los ajustes `JWT_*` de `core/config.py` no se usan). La convergencia con el contrato objetivo (TASK-014 a TASK-016, 019, 020 y TASK-029) está pendiente. La autenticación con token para médicos y pacientes se especifica en § Autenticación y autorización (ADR-0014, TASK-014a a TASK-014d) y conserva estas rutas.
+El backend de negocio (`backend/app/`) ya tiene implementados los routers de la tabla siguiente (código de Adrian; 74 pruebas con Supabase simulado). **Sus rutas no son las de la tabla de arriba**, que sigue siendo el contrato objetivo, y hoy **no exigen autenticación**: `POST /api/login` verifica la contraseña y envía un OTP por correo (`POST /api/verify-otp`), pero no emite ningún token y ningún endpoint lo comprueba (los ajustes `JWT_*` de `core/config.py` no se usan). La convergencia con el contrato objetivo se resolvió por documentación al cierre: § Contrato reconciliado (TASK-029). La autenticación con token para médicos y pacientes se especifica en § Autenticación y autorización (ADR-0014, TASK-014a a TASK-014d) y conserva estas rutas.
 
 | Router | Prefijo | Qué expone (resumen) |
 |---|---|---|
@@ -189,6 +193,65 @@ El backend de negocio (`backend/app/`) ya tiene implementados los routers de la 
 | password (TASK-072) | `/api/password` | `solicitar-codigo`, `verificar-codigo`, `restablecer` (recuperación de contraseña, públicos; § Recuperación de contraseña) |
 
 El backend **no** expone `POST /api/riesgo/hipoglucemia` (vive solo en el servicio de ML), **no** contiene la clasificación ADA (TASK-012a) y **todavía no llama** al servicio de ML (TASK-017).
+
+### Contrato reconciliado (TASK-029, 2026-12-14)
+Decisión al cierre del proyecto: **la fuente de verdad son las rutas y el esquema que ya existen**. No se renombraron rutas ni tablas ni se escribieron migraciones; este apartado documenta lo implementado y desplegado. Los servicios públicos se alcanzan por HTTPS: el backend en `https://api.apiglucotracker.com` y el chatbot en `https://chatbot.apiglucotracker.com` (ADR-0017). En la tabla, «token» es el JWT de médico o paciente (ADR-0014), exigido en el despliegue (`AUTH_REQUIRED=true`, `CHATBOT_REQUIRE_AUTH=true`).
+
+**Contrato original → ruta real**
+
+| Contrato original | Ruta real | Acceso real | Diferencias que quedan |
+|---|---|---|---|
+| `POST /auth/login` (público, devuelve token) | `POST /api/login` (contraseña → OTP por correo) + `POST /api/verify-otp` (devuelve el token) | Público | Dos pasos con OTP. El administrador no recibe token (RB-07) |
+| `POST /auth/registro` (Administrador, valida matrícula) | `POST /api/medicos/registrar` y `POST /api/pacientes/registrarPaciente` (solicitud pública) + `PUT /api/administradores/medico/activar/{idMedico}` y `PUT /api/administradores/paciente/activar/{idPaciente}` | Solicitud pública; activación sin token | La restricción a Administrador no se aplica con autenticación (RB-07) |
+| `POST /pacientes/{id}/registros-glucosa` (Paciente) | `POST /api/pacientes/registrarGlucosa` (paciente) y `POST /api/medicos/registrar/glucosa` (médico) | Token (paciente o médico) | Ninguna funcional: el id va en el cuerpo, no en la ruta |
+| `POST /api/riesgo/hipoglucemia` (interno) | Igual, en el servicio de ML (`http://ml_service:8002`, red interna) | Solo el backend | El modelo es informativo (ML-D5) |
+| `POST /alertas` (interno, push al médico) | `POST /api/registro/registrarAlerta` | Token (médico o paciente) | La crea la app tras clasificar la lectura (clasificación en el cliente); el aviso al médico es por correo, no push. La clasificación ADA en el backend (TASK-012a) no se hizo |
+| `POST /api/chatbot/consulta` | Igual, en el servicio NLP | Token | — |
+| `GET /pacientes/{id}/historial` (filtro por fechas) | `GET /api/pacientes/registros/{idPaciente}` y `GET /api/registro/datosGlucosa/{idUsuario}` | Token, con comprobación de propiedad | **Sin filtro por rango de fechas en el servidor**: devuelve todo y la app filtra (1, 7 o 30 días) |
+| `GET /pacientes/{id}/reporte-pdf` (solo Médico) | `POST /api/paciente/pdf` (PDF con `reportlab`) y, en la app del médico, el PDF del reporte generado en el teléfono (TASK-056) | Token de **médico o paciente** | **No está restringido solo a Médico** |
+
+**Rutas reales del backend (`backend/app/api/`)**
+
+| Router | Rutas | Acceso |
+|---|---|---|
+| auth | `POST /api/login`, `POST /api/verify-otp` | Público |
+| auth | `PUT /usuario/{id_usuario}/password` | Token del propio médico o paciente; el administrador sin token (RB-07) |
+| password | `POST /api/password/solicitar-codigo`, `verificar-codigo`, `restablecer` | Público, con límites (ADR-0015) |
+| medicos | `POST /api/medicos/registrar`, `GET /api/medicos/ver` | Público |
+| medicos | `GET perfil/{idUsuario}`, `misPacientes/{idMedico}`, `alertasActivas/{idMedico}`, `alertasResueltas/{idMedico}`; `POST responder/alerta`, `registrar/glucosa`; `PUT actualizar/{id_medico}` (prefijo `/api/medicos/`) | Token de médico |
+| pacientes | `POST /api/pacientes/registrarPaciente` | Público |
+| pacientes | `GET perfil/{idPaciente}`, `registros/{idPaciente}` (prefijo `/api/pacientes/`) | Token de médico o paciente, con propiedad |
+| pacientes | `POST registrarGlucosa`, `PUT actualizarPaciente/{id_usuario}`, `GET obtenerDatosEmbarazo/{id_paciente}` (prefijo `/api/pacientes/`) | Token de paciente |
+| registro | `GET /api/registro/datosGlucosa/{idUsuario}`, `POST /api/registro/registrarAlerta` | Token de médico o paciente |
+| pdf | `POST /api/paciente/pdf` | Token de médico o paciente |
+| administradores | `GET medicos/activos`, `medicos/solicitantes`, `pacientes/activos`, `pacientes/solicitantes`, `perfilAdmin/{idUsuario}`, `obtenerAdmins/{idAdmin}`; `PUT medico/activar/{idMedico}`, `paciente/activar/{idPaciente}`; `POST agregar` (prefijo `/api/administradores/`) | **Sin token** (RB-07) |
+| general | `GET /api/general/momentos`, `niveles`, `enfermedades`, `tratamientos`, `especialidades` | Público (catálogos) |
+| general | `GET /api/general/auditoria` | **Sin token** (RB-07) |
+| — | `GET /health`; `GET /metrics` | Público por 8000 dentro de la VM; por HTTPS `/metrics` → 404 (ADR-0017) |
+
+**Esquema real de Supabase (documentado al cierre)**
+
+Se obtuvo de las consultas del código del backend (`backend/app/`) y de las lecturas de solo lectura hechas durante el proyecto (sesiones 33 y 34 de CONTEXT.md). **No hay migraciones en el repositorio** y no se hizo ningún volcado del esquema, así que tipos, restricciones y columnas que el backend no usa no están documentados. Columnas que el backend lee o escribe:
+
+| Tabla | Columnas usadas por el backend |
+|---|---|
+| `usuario` | `id_usuario`, `nombre_completo`, `correo`, `contrasena` (hash bcrypt; dos filas sin hash, RB-11), `rol`, `estado`, `fecha_nac`, `fecha_registro` y el teléfono |
+| `paciente` | `id_paciente`, `id_usuario`, `id_medico` (médico asignado; base de la comprobación de propiedad, ADR-0014), `administrador_id_admin`, `genero`, `peso`, `altura`, `embarazo`, `foto_perfil`, `nombre_emergencia`, `numero_emergencia` |
+| `medico` | `id_medico`, `id_usuario`, `administrador_id_admin`, `matricula_profesional`, `carnet_profesional`, `carnet_url`, `departamento` |
+| `administrador` | `id_admin`, `id_usuario`, `cargo`, `fecha_ingreso` |
+| `registro_glucosa` | `id_registro`, `id_paciente`, `id_medico` (si lo registró el médico), `id_momento`, `nivel_glucosa`, `fecha`, `hora`, `observaciones` |
+| `alertas` | `id_alerta`, `id_tipo_alerta`, `id_registro`, `id_medico`, `fecha_alerta`, `estado` (`true` activa, `false` respondida) |
+| `tipo_alerta` | `tipo` (y su id) |
+| `retroalimentacion` | `id_medico`, `fecha_registro`, `mensaje`, `alertas_id_alerta` (respuesta del médico a una alerta) |
+| `auditoria_endpoints` | `id_usuario`, `rol`, `id_rol`, `endpoint`, `operacion`, `exito`, `codigo_http`, `ip_origen` (`fecha` la pone la base) |
+| `seguimiento_embarazo` | `id_seguimiento`, `id_paciente`, `semanas_embarazo`, `fecha_registro`, `fecha_terminacion` |
+| `paciente_enfermedad` | `id_paciente`, `id_enfermedad` |
+| `tratamiento_enfermedad` | `id_paciente`, `id_tratamiento`, `dosis` |
+| Catálogos | `momento_dia` (`id_momento`, `momento`), `nivel_actividad_fisica` (`id_nivel_actividad`, `descripcion`), `enfermedades_base` (`id_enfermedad`, `nombre_enfermedad`), `tratamientos` (`id_tratamiento`, `nombre_tratamiento`, `descripcion`), `especialidad` (`id_especialidad`, `nombre`) |
+
+* **Almacenamiento de archivos (Supabase Storage):** `Carnets_IMG`, `Matriculas_PDF` y `perfiles_pacientes`.
+* **Tablas que existen y el backend no usa:** `usuario_rol`, `rol_permiso`, `permiso` y `roles` (lectura de la sesión 33).
+* **Equivalencia con § Data Models:** `T_Usuario` → `usuario`, `T_Paciente` → `paciente`, `T_Medico` → `medico`, `T_Administrador` → `administrador`, `T_Registro_glucosa` → `registro_glucosa` (sin `clasificacion_ada` ni campos de riesgo del ML), `T_Alertas` → `alertas` (+ `retroalimentacion`), `T_Tipo_alerta` → `tipo_alerta`, `T_Auditoria_Endpoints` → `auditoria_endpoints`.
 
 ### Autenticación y autorización (ADR-0014, TASK-014a a TASK-014d)
 Etapa A del plan de seguridad (`docs/plan-seguridad.md`): token JWT **solo para los roles `medico` y `paciente`**. El administrador no recibe token y sus endpoints no cambian (RB-07). Decisión, alternativas y hallazgos del Supabase real en [ADR-0014](docs/adr/0014-autenticacion-jwt.md).
@@ -1007,7 +1070,7 @@ glucotracker/
 ## Security Design
 - Contraseñas hasheadas (ej. bcrypt) antes de persistir en T_Usuario (NFR-001). **Hallazgo (2026-12-11):** dos contraseñas del Supabase real no son bcrypt (RB-11); la recuperación de contraseña permite reemplazarlas por una hasheada.
 - Recuperación de contraseña pública con código de un solo uso, token de restablecimiento, límites y respuestas que no revelan qué correos existen (§ Recuperación de contraseña, ADR-0015).
-- Todo el tráfico entre la app móvil y el backend en Azure viaja sobre HTTPS/SSL. **Implementación (ADR-0017, TASK-079a):** Caddy en la VM con Let's Encrypt para `api.apiglucotracker.com` y `chatbot.apiglucotracker.com` (§ Contenedores). Mientras 8000 y 8001 sigan abiertos para el APK `versionCode` 4, también se acepta HTTP plano por esos puertos (RB-12).
+- Todo el tráfico entre la app móvil y el backend en Azure viaja sobre HTTPS/SSL. **Implementación (ADR-0017, TASK-079a):** Caddy en la VM con Let's Encrypt para `api.apiglucotracker.com` y `chatbot.apiglucotracker.com` (§ Contenedores). Desde el 2026-12-14 8000 y 8001 están cerrados en Azure (RB-12 resuelto); queda como mejora publicarlos solo en `127.0.0.1`.
 - Autenticación con JWT HS256 para médicos y pacientes, verificada en cada petición y autorizada por rol y por propiedad del recurso (§ Autenticación y autorización, ADR-0014, TASK-014a a TASK-014d). **Estado actual (TASK-014a y 014b):** el backend emite el token en `verify-otp` y protege las rutas de médico y paciente, pero solo lo exige con `AUTH_REQUIRED=true` (por defecto `false`, RB-01 en curso). Los endpoints de administración siguen sin autenticación hasta que se incluya al administrador (RB-07).
 - T_Auditoria_Endpoints registra cada llamada relevante para trazabilidad y detección de accesos indebidos.
 - Los endpoints de administración (alta de usuarios, aprobación) están restringidos por rol.
@@ -1037,6 +1100,8 @@ El servicio NLP queda **expuesto directamente a la app**, sin pasarela ni backen
 - **Mismas garantías que el modelo real:** huella SHA-256 y versiones verificadas al cargar, errores genéricos y nada de valores de entrada en logs (NFR-001).
 
 ## Open Questions
+
+> **Al cierre del proyecto (2026-12-14):** las preguntas que siguen en `[ ]` quedan **sin resolver**; no habrá más desarrollo. Las que dependían del despliegue se marcaron como resueltas con su evidencia.
 - [x] **Rango «en rango» de la app:** el usuario decidió 70-180 mg/dL (consenso de tiempo en rango) para paciente y médico, centralizado en `mobile/src/services/umbrales.ts` (Fase Móvil 5). **Sigue abierto** si ese rango debe depender de la edad o la condición (embarazo, niños), y la revisión clínica de los rangos por edad y tipo del port de `glucosa.service.ts`.
 - [ ] **Clasificación de glucosa en el cliente (app móvil y front web):** el equipo decidió clasificar en el cliente con el servicio de glucosa del front web, que usa rangos por edad y tipo distintos de `docs/nlp/umbrales_ada_v1.json` y no valida el backend. ¿Se unifica después con `reglas_ada.py` (TASK-012a) y se corrigen las rarezas (tipo `Normal` → `PARAM_INVALIDO`, mínimos de embarazo sin uso, edad < 6)? Ver § App móvil: integración.
 - [x] **Perfil y nombre del usuario en la app:** `POST /api/verify-otp` solo devuelve ids y rol. **Resuelta para el paciente (Fase Móvil 2):** se carga `GET /api/pacientes/perfil/{id}`. Sigue pendiente para médico y administrador.
@@ -1045,11 +1110,11 @@ El servicio NLP queda **expuesto directamente a la app**, sin pasarela ni backen
 - [ ] **Registro de paciente: foto y estado de la cuenta:** `registrarPaciente` exige foto y sube el archivo antes de validar el resto; además no hay estado "pendiente de aprobación" visible, aunque la pantalla promete revisión de un administrador. ¿Se ajusta el backend (validar antes de subir, foto opcional, cuenta inactiva hasta aprobar) o el texto de la app?
 - [ ] **`actualizarPaciente`:** exige los siete campos aunque solo cambie uno, e inserta un seguimiento de embarazo nuevo en cada llamada con semanas; el equipo debería permitir actualizaciones parciales.
 - [ ] **Reglas de teléfono:** la app usa 7 a 8 dígitos; ¿es la regla definitiva del producto?
-- [ ] **Transporte en producción de la app:** en desarrollo la app usa `http://` a la IP de la PC; en producción hace falta HTTPS (Android bloquea tráfico en claro en compilaciones de lanzamiento). Pendiente con TASK-002. **En curso (2026-12-14, ADR-0017):** HTTPS con Caddy en la VM; el APK nuevo sin `usesCleartextTraffic` apunta a los hosts HTTPS. Se cierra al cerrar 8000 y 8001 (TASK-079a).
+- [x] **Transporte en producción de la app:** en desarrollo la app usa `http://` a la IP de la PC; en producción hace falta HTTPS (Android bloquea tráfico en claro en compilaciones de lanzamiento). Pendiente con TASK-002. **Resuelta (2026-12-14, ADR-0017):** HTTPS con Caddy en la VM, APK `versionCode` 5 solo HTTPS, 8000 y 8001 cerrados en Azure.
 - [x] ¿Qué esquema de autenticación se usará (JWT, sesiones con Supabase Auth, OAuth)? — **Resuelta (2026-12-04, ADR-0014):** JWT HS256 propio, solo para médicos y pacientes, emitido en `verify-otp`. Sigue abierto incluir al administrador (RB-07) y pasar a un algoritmo asimétrico si el chatbot se endurece.
 - [ ] **Tablas de permisos finos sin uso:** `usuario_rol`, `rol_permiso`, `permiso` y `roles` existen en Supabase (11 roles, 16 permisos) pero el backend decide con `usuario.rol` (3 valores). ¿Se adoptan al incluir al administrador, o se retiran? (ADR-0014)
 - [ ] **Alcance de `seguimiento_embarazo`:** el backend fusionado implementa seguimiento de embarazo (tabla `seguimiento_embarazo`, `GET /api/pacientes/obtenerDatosEmbarazo/{id}`), que no figura en requirements.md, design.md ni tasks.md. ¿Entra en el alcance (y entonces se añade un requisito y se define su modelo de datos) o se retira?
-- [ ] **Reconciliar el contrato y el esquema del backend de negocio con este diseño** (rutas reales vs. la tabla de API, tablas reales de Supabase vs. las `T_*`): ver TASK-029.
+- [x] **Reconciliar el contrato y el esquema del backend de negocio con este diseño** (rutas reales vs. la tabla de API, tablas reales de Supabase vs. las `T_*`): ver TASK-029. **Resuelta (2026-12-14, TASK-029):** la fuente de verdad es lo implementado; ver § Contrato reconciliado.
 - [x] ¿El modelo de ML (SVC vs Árbol de Decisión) ya está entrenado y con qué dataset, o se entrena como parte de este proyecto? — **Resuelta (2026-10-24):** se entrena en el proyecto con ShanghaiT2DM (`docs/data_ecosystem.md`). Es una Regresión Logística con SMOTE-NC (ADR-0007, reemplaza a ADR-0004), reproducible con `train_baseline.py`, y estima la probabilidad de hipoglucemia observada en el registro (REQ-004 v1.1.0).
 - [ ] **Perfil clínico para el ML (sin lugar en Data Models):** el contrato del servicio de ML necesita género, edad, BMI, años de diabetes, categoría de medicación, seis comorbilidades y HbA1c (opcional). § Data Models no tiene esos campos: T_Paciente solo tiene `actividad_fisica` y `enfermedades_base`. ¿Dónde y cómo se capturan?
   - **Bloquea TASK-017** (el backend no tiene de dónde armar la llamada al servicio de ML). **No bloquea el servicio de ML** (TASK-010a/b, TASK-011a–e): su contrato recibe el perfil en cada petición y no depende de cómo lo persista el backend.
@@ -1061,14 +1126,14 @@ El servicio NLP queda **expuesto directamente a la app**, sin pasarela ni backen
   - También hay que definir quién carga y actualiza el perfil (paciente, médico o ambos) y cómo se mapea `enfermedades_base` (texto libre) a las banderas de comorbilidad.
 - [ ] **Qué modelo usar en producción:** ¿se permite `ML_MODELO=demo` fuera de desarrollo y de las demostraciones, o el despliegue de producción debe rechazarlo? Como la API no marca el modelo (decisión del equipo, ADR-0009), si el servicio llegara a usuarios reales habría que reponer la marca o impedir ese valor. Sin resolver: hasta decidirlo, el modelo entrenado con datos sintéticos es solo para desarrollo y presentaciones.
 - [ ] **Validación de las reglas clínicas del generador:** ¿quién (un profesional de la salud del equipo o externo) revisa y aprueba las reglas y sus magnitudes antes de usar el modelo de demo en una presentación? Hoy todas las reglas están **pendientes de revisión por el equipo** y las magnitudes son supuestos.
-- [ ] **Despliegue en Azure de las imágenes (TASK-002, TASK-002b):** las imágenes de Docker (ADR-0010) se reutilizan, pero falta decidir App Service o Container Apps, el registro de imágenes, el ingreso interno del ML y los secretos. Ver § Contenedores.
-- [ ] **Despliegue del servicio de ML sin ingreso público:** hay que provisionar el recurso en Azure alcanzable solo desde el backend por red interna (TASK-002b). Hasta entonces el aislamiento de red, que es la única protección del endpoint en v1, no está verificado en un entorno real.
+- [x] **Despliegue en Azure de las imágenes (TASK-002, TASK-002b):** las imágenes de Docker (ADR-0010) se reutilizan, pero falta decidir App Service o Container Apps, el registro de imágenes, el ingreso interno del ML y los secretos. Ver § Contenedores. **Resuelta (2026-12-14):** una VM de Azure con Docker Compose y las imágenes construidas en la propia VM (`docs/despliegue-azure.md`, TASK-002).
+- [x] **Despliegue del servicio de ML sin ingreso público:** hay que provisionar el recurso en Azure alcanzable solo desde el backend por red interna (TASK-002b). Hasta entonces el aislamiento de red, que es la única protección del endpoint en v1, no está verificado en un entorno real. **Resuelta (2026-12-14, TASK-002b):** contenedor sin puertos publicados, solo en `red_ml`; el puerto 8002 no responde desde Internet (verificado).
 - [ ] **Autenticación backend → servicio de ML:** ¿identidad administrada de Azure, mTLS o token de servicio? En v1 solo hay red interna (ML-D8). Hay que resolverlo antes del despliegue (TASK-002).
 - [ ] **Clasificación ADA para el momento `otro`:** ¿qué regla de hiperglucemia aplica cuando la lectura no es en ayunas ni postprandial? Las etiquetas y los cortes de `reglas_ada.py` también requieren revisión clínica.
 - [ ] **Recall mínimo y umbral de "Alta" del ML (ML-D4):** se fijan tras la fase M2, con revisión clínica; no se inventan.
 - [x] ¿El chatbot usa un LLM externo (API de terceros) o un modelo NLP propio entrenado in-house? — **Resuelta (2026-10-24):** LLM externo con inyección estática de contexto vía system prompt (ver [docs/nlp/adr_system_prompting_vs_rag.md](docs/nlp/adr_system_prompting_vs_rag.md)); proveedor Gemini con interfaz intercambiable (ver [ADR-0005](docs/adr/0005-proveedor-llm-chatbot.md)), desplegado como servicio independiente (ver [ADR-0006](docs/adr/0006-nlp-servicio-independiente.md)).
-- [ ] **Monitoreo en Azure (ADR-0012):** el stack de Prometheus y Grafana corre con Docker Compose; falta decidir dónde se despliega en Azure para la exposición (una máquina virtual con Docker, o Container Apps), si se bloquea `/metrics` en el ingreso y si se agrega Alertmanager con un canal de aviso. La TASK-026 sigue abierta hasta verificarlo en Azure.
-- [ ] ¿Qué servicio de Azure se usará específicamente para notificaciones push (Azure Notification Hubs u otro)?
+- [x] **Monitoreo en Azure (ADR-0012):** el stack de Prometheus y Grafana corre con Docker Compose; falta decidir dónde se despliega en Azure para la exposición (una máquina virtual con Docker, o Container Apps), si se bloquea `/metrics` en el ingreso y si se agrega Alertmanager con un canal de aviso. La TASK-026 sigue abierta hasta verificarlo en Azure. **Resuelta (2026-12-14, TASK-026*):** el stack corre en la misma VM, sin puertos públicos, y se consulta por túnel SSH.
+- [x] ¿Qué servicio de Azure se usará específicamente para notificaciones push (Azure Notification Hubs u otro)? **Resuelta (2026-12-14):** ninguno. El aviso al médico de una alerta es un **correo** enviado con `EmailService` (`backend/app/services/email_service.py`). No se usan notificaciones push ni Azure Notification Hubs.
 - [ ] ¿Cómo se calcula/valida la matrícula médica en REQ-002 — contra un registro externo o solo formato?
 
 ## Changelog
@@ -1112,3 +1177,4 @@ El servicio NLP queda **expuesto directamente a la app**, sin pasarela ni backen
 | 1.22.0 | 2026-12-12 | Teclado y botón «atrás» de Android, Fase 0 (solo documentación, REQ-010, ADR-0016): nueva subsección en § App móvil con la solución de teclado compartida (`teclado.ts` puro, `useAlturaTeclado`, `PantallaConTeclado` con modos `scroll` y `fijo`, barra inferior oculta con el teclado en Android, iOS sin cambios) y la lógica de «atrás» (un `BackHandler` en `App.tsx`, `decidirAtras` puro, prioridad modal → subpantalla → autenticación → pestaña → raíz con doble pulsación, `onRequestClose` en los 4 modales que no lo tienen). Inventarios en ADR-0016. Estructura de archivos actualizada. Sin cambios en backend, contratos ni Data Models. Fases 1 a 3 (TASK-075 a 077) sin cambio de versión: implementación del teclado (11 pantallas, `antes`/`despues`, `refBotonPrincipal`, `InputField` con desplazamiento al enfocar) y del botón atrás (`decidirAtras`, `subpantallaVisible`, `onRegistrarAtras`, `onRequestClose` en los 7 modales), `versionCode` 4 y lista de verificación manual en `mobile/README.md`. |
 | 1.23.0 | 2026-12-14 | HTTPS con Caddy, Fase 0 (solo documentación, ADR-0017, TASK-079a): subsección "HTTPS con Caddy" en § Contenedores (perfil `https`, hosts, `/metrics` → 404, volúmenes, `red_proxy` con IP fija, `FORWARDED_ALLOW_IPS` con la IP de Caddy porque uvicorn 0.30.6 no admite CIDR, transición de 8000/8001), fila `caddy` en la tabla, `deploy/caddy/` en File Structure, Security Design y la Open Question de transporte. Preguntas abiertas en ADR-0017. |
 | 1.23.1 | 2026-12-14 | HTTPS con Caddy, Fase 1 (TASK-079a): decisiones del usuario (perfil `https`, `FORWARDED_ALLOW_IPS` fijo en el compose, sin correo ACME, `10.250.250.0/29` con Caddy en `.2`); `ip_range` para las IP automáticas; `FORWARDED_ALLOW_IPS` deja de ser variable de Compose (§ Configuración y secretos). |
+| 1.24.0 | 2026-12-14 | Cierre del proyecto (solo documentación): § Contrato reconciliado (TASK-029) con el contrato original frente a las rutas reales, todas las rutas con su acceso y el esquema real de Supabase según el código; § API marcada como contrato original; transporte HTTPS resuelto (ADR-0017). |

@@ -106,7 +106,7 @@ En el celular `localhost` es el propio celular. Pon la **IP local de la PC** que
 
 - El APK habla con `https://api.apiglucotracker.com` (backend) y `https://chatbot.apiglucotracker.com` (chatbot), **sin puerto**, mediante las variables de EAS del entorno `preview`: `EXPO_PUBLIC_API_URL` y `EXPO_PUBLIC_NLP_URL`. Los comandos `eas env:update` están en `docs/despliegue-azure.md` § 10, paso d.
 - `app.json` ya no tiene `usesCleartextTraffic`: se quitó la entrada de `expo-build-properties`, que solo hacía eso. Android bloquea `http://` en el APK.
-- `versionCode` pasó de 4 a 5. El APK `versionCode` 4, que habla por `http://IP:8000/8001`, deja de funcionar cuando se cierren esos puertos en Azure (paso e de la misma guía).
+- `versionCode` pasó de 4 a 5. El APK `versionCode` 4, que habla por `http://IP:8000/8001`, dejó de funcionar al cerrar esos puertos en Azure (2026-12-14). El APK vigente es el `versionCode` 5, probado con las URL https (login de los tres roles, chatbot y recuperación).
 - No cambia el código de la app. Con `npx expo start` y Expo Go se sigue usando `mobile/.env` con `http://<IP de la PC>`; también se puede apuntar a los hosts HTTPS.
 
 ### 3. Probar con Expo Go
