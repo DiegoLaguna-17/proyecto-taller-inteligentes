@@ -12,6 +12,7 @@ import { COLORS } from '../utils/colors';
 import { FONTS } from '../utils/typography';
 import { Icon } from './Icon';
 import { IconName } from './icons';
+import { useContextoTeclado } from './PantallaConTeclado';
 
 interface InputFieldProps {
   label?: string;
@@ -61,6 +62,8 @@ export const InputField: React.FC<InputFieldProps> = ({
   secureTextEntry,
 }) => {
   const [showPassword, setShowPassword] = useState(false);
+  // Dentro de PantallaConTeclado (Android): desplaza hasta este campo al enfocarlo (ADR-0016)
+  const teclado = useContextoTeclado();
 
   return (
     <View style={styles.container}>
@@ -103,6 +106,7 @@ export const InputField: React.FC<InputFieldProps> = ({
           maxLength={maxLength}
           testID={testID}
           accessibilityLabel={label || placeholder}
+          onFocus={teclado ? teclado.alEnfocar : undefined}
         />
 
         {isPassword && (

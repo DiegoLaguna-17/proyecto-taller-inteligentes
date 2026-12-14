@@ -14,7 +14,8 @@ interface SuccessModalProps {
 
 export const SuccessModal: React.FC<SuccessModalProps> = ({ visible, onClose, descripcion }) => {
   return (
-    <Modal visible={visible} transparent animationType="fade">
+    // «Atrás» de Android (ADR-0016): como su botón
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.overlay} testID="registro-paciente-exito">
         <View style={styles.content}>
           <View style={styles.iconCircle}>

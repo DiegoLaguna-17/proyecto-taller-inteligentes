@@ -4,13 +4,12 @@ import {
   Text,
   StyleSheet,
   ScrollView,
-  KeyboardAvoidingView,
-  Platform,
   AccessibilityInfo,
   NativeScrollEvent,
   NativeSyntheticEvent,
 } from 'react-native';
 import { TopHeader } from '../../shared/TopHeader';
+import { PantallaConTeclado } from '../../shared/PantallaConTeclado';
 import { ChatDisclaimer } from './components/ChatDisclaimer';
 import { ConsultasSugeridas } from './components/ConsultasSugeridas';
 import {
@@ -140,11 +139,17 @@ export const ChatBot: React.FC<ChatBotProps> = ({ onNavigatePerfil }) => {
 
   const handleSend = () => enviar(inputText);
 
+  // Al abrirse el teclado (Android) la conversación vuelve al último mensaje (ADR-0016)
+  const alCambiarTeclado = (visible: boolean) => {
+    if (visible) {
+      cercaDelFinal.current = true;
+      scrollRef.current?.scrollToEnd({ animated: true });
+    }
+  };
+
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-    >
+    // Modo «fijo»: la barra de mensaje sube sobre el teclado y la lista se encoge (ADR-0016; iOS sin cambios)
+    <PantallaConTeclado modo="fijo" style={styles.container} onTecladoCambia={alCambiarTeclado}>
       <TopHeader
         title="Chatbot"
         onProfilePress={onNavigatePerfil}
@@ -212,7 +217,7 @@ export const ChatBot: React.FC<ChatBotProps> = ({ onNavigatePerfil }) => {
         maxLength={LIMITE_CONSULTA}
         disabled={enviando}
       />
-    </KeyboardAvoidingView>
+    </PantallaConTeclado>
   );
 };
 

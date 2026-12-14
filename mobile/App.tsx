@@ -1,8 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   View,
   ActivityIndicator,
   StyleSheet,
+  Platform,
+  BackHandler,
+  ToastAndroid,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -17,6 +20,17 @@ import {
 
 // Shared
 import { BottomNavBar, NavTabId } from './src/shared/BottomNavBar';
+import { useAlturaTeclado } from './src/shared/useAlturaTeclado';
+import { mostrarBarraInferior } from './src/utils/teclado';
+import {
+  decidirAtras,
+  subpantallaVisible,
+  PESTANA_INICIO,
+  MENSAJE_SALIR,
+  type PasoInterno,
+  type RegistroAtras,
+  type Subpantalla,
+} from './src/utils/navegacionAtras';
 import type { UserRole, UserProfile } from './src/utils/tipos';
 import { COLORS } from './src/utils/colors';
 import { ANCHO_MAXIMO_CONTENIDO } from './src/utils/medidas';
@@ -54,8 +68,7 @@ import { RegistroTomaMedico } from './src/screens/RegistroTomaMedico/RegistroTom
 
 type AuthScreen = 'login' | 'register' | 'recuperar';
 
-const tabInicial = (rol: UserRole): NavTabId =>
-  rol === 'paciente' ? 'Inicio' : rol === 'medico' ? 'Pacientes' : 'Solicitudes';
+const tabInicial = (rol: UserRole): NavTabId => PESTANA_INICIO[rol];
 
 // El login solo devuelve ids y rol: cada rol carga su perfil real tras entrar; si falla, queda un perfil genérico.
 // En modo simulado se usan los perfiles de ejemplo de mockData.
@@ -152,6 +165,8 @@ export default function App() {
 
   // Navigation tab state per role
   const [activeTab, setActiveTab] = useState<NavTabId>('Inicio');
+  // Teclado en pantalla: en Android la barra inferior se oculta mientras está abierto (ADR-0016)
+  const teclado = useAlturaTeclado();
 
   // Subscreen navigation state
   const [isRegistrarTomaOpen, setIsRegistrarTomaOpen] = useState(false);
@@ -248,6 +263,7 @@ export default function App() {
   }, [sesion]);
 
   const handleLogout = () => {
+    ultimoAtrasRaiz.current = null;
     setSesion(null);
     setPerfil(null);
     setIsEditarPerfilOpen(false);
@@ -271,6 +287,89 @@ export default function App() {
     handleLogout();
     setAvisoLogin('Tu sesión ya no es válida. Inicia sesión de nuevo.');
   };
+
+  // ---- Botón «atrás» de Android (ADR-0016) ----
+  // Paso interno de InicioSesion y RecuperacionContrasena, y su «Volver» (el estado, el código y el token siguen solo en
+  // su pantalla, ADR-0015)
+  const [pasoInterno, setPasoInterno] = useState<PasoInterno | null>(null);
+  const volverInterno = useRef<(() => void) | null>(null);
+  const registrarAtras = useCallback((registro: RegistroAtras | null) => {
+    volverInterno.current = registro?.volver ?? null;
+    setPasoInterno(registro?.paso ?? null);
+  }, []);
+  const ultimoAtrasRaiz = useRef<number | null>(null);
+
+  // Las mismas acciones que las flechas de cada subpantalla (onBack)
+  const cerrar: Record<Subpantalla, () => void> = {
+    editarPerfil: () => setIsEditarPerfilOpen(false),
+    registrarToma: () => setIsRegistrarTomaOpen(false),
+    editarMedico: () => setIsEditarMedicoOpen(false),
+    registrandoPaciente: () => setRegistrandoPaciente(null),
+    detallePaciente: () => setSelectedPatient(null),
+    detalleSolicitud: () => setSelectedAdminRequest(null),
+  };
+
+  const manejarAtras = (): boolean => {
+    const accion = decidirAtras(
+      {
+        restaurando: restaurando || !fontsLoaded,
+        rol: sesion ? sesion.rol : null,
+        pantallaAuth: authScreen === 'register' ? 'registro' : authScreen === 'recuperar' ? 'recuperar' : 'login',
+        pasoInterno,
+        subpantalla: sesion
+          ? subpantallaVisible({
+              rol: sesion.rol,
+              editarPerfil: isEditarPerfilOpen,
+              hayPerfilPaciente: Boolean(perfil),
+              registrarToma: isRegistrarTomaOpen,
+              editarMedico: isEditarMedicoOpen,
+              hayPerfilMedico: Boolean(perfilMedico),
+              registrandoPaciente: Boolean(registrandoPaciente),
+              detallePaciente: Boolean(selectedPatient),
+              detalleSolicitud: Boolean(selectedAdminRequest),
+            })
+          : null,
+        pestanaActiva: activeTab,
+        ultimoAtrasRaiz: ultimoAtrasRaiz.current,
+      },
+      Date.now(),
+    );
+    if (accion.tipo !== 'avisarSalida') ultimoAtrasRaiz.current = null;
+    switch (accion.tipo) {
+      case 'cerrarSubpantalla':
+        cerrar[accion.subpantalla]();
+        break;
+      case 'pasoAnterior':
+        volverInterno.current?.();
+        break;
+      case 'irALogin':
+        setAvisoLogin('');
+        setAuthScreen('login');
+        break;
+      case 'irAPestana':
+        setActiveTab(accion.pestana);
+        break;
+      case 'avisarSalida':
+        ultimoAtrasRaiz.current = Date.now();
+        ToastAndroid.show(MENSAJE_SALIR, ToastAndroid.SHORT);
+        break;
+      case 'salir':
+        BackHandler.exitApp(); // la app sale; la sesión guardada se conserva
+        break;
+      case 'ignorar':
+        break;
+    }
+    return true; // siempre manejado: la salida la hace exitApp
+  };
+  const manejarAtrasActual = useRef(manejarAtras);
+  manejarAtrasActual.current = manejarAtras;
+
+  // Un único listener (solo Android; iOS no tiene este botón), quitado al desmontar
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const suscripcion = BackHandler.addEventListener('hardwareBackPress', () => manejarAtrasActual.current());
+    return () => suscripcion.remove();
+  }, []);
 
   if (!fontsLoaded || restaurando) {
     return (
@@ -300,6 +399,7 @@ export default function App() {
               <InicioSesion
                 onLoginSuccess={handleLoginSuccess}
                 onNavigateRegister={() => setAuthScreen('register')}
+                onRegistrarAtras={registrarAtras}
                 onOlvideContrasena={() => {
                   setAvisoLogin('');
                   setAuthScreen('recuperar');
@@ -309,6 +409,7 @@ export default function App() {
             ) : authScreen === 'recuperar' ? (
               // Recuperación de contraseña (REQ-009): al terminar vuelve al login con un aviso; no inicia sesión
               <RecuperacionContrasena
+                onRegistrarAtras={registrarAtras}
                 onVolverAlLogin={(aviso) => {
                   setAvisoLogin(aviso ?? '');
                   setAuthScreen('login');
@@ -335,7 +436,7 @@ export default function App() {
         return (
           <EditarPaciente
             perfil={perfil}
-            onBack={() => setIsEditarPerfilOpen(false)}
+            onBack={cerrar.editarPerfil}
             onGuardado={() => {
               setIsEditarPerfilOpen(false);
               cargarPerfil(sesion);
@@ -348,7 +449,7 @@ export default function App() {
         return (
           <RegistroToma
             idPaciente={sesion.id_rol}
-            onBack={() => setIsRegistrarTomaOpen(false)}
+            onBack={cerrar.registrarToma}
             onSaveSuccess={() => setIsRegistrarTomaOpen(false)}
           />
         );
@@ -414,7 +515,7 @@ export default function App() {
           <EditarMedico
             idMedico={sesion.id_rol}
             perfil={perfilMedico}
-            onBack={() => setIsEditarMedicoOpen(false)}
+            onBack={cerrar.editarMedico}
             onGuardado={() => {
               setIsEditarMedicoOpen(false);
               cargarPerfilMedico(sesion);
@@ -428,7 +529,7 @@ export default function App() {
           <RegistroTomaMedico
             paciente={registrandoPaciente}
             idMedico={sesion.id_rol}
-            onBack={() => setRegistrandoPaciente(null)}
+            onBack={cerrar.registrandoPaciente}
             // Al volver, DetallePaciente se monta de nuevo y recarga el historial
             onGuardado={() => setRegistrandoPaciente(null)}
           />
@@ -439,7 +540,7 @@ export default function App() {
         return (
           <DetallePaciente
             paciente={selectedPatient}
-            onBack={() => setSelectedPatient(null)}
+            onBack={cerrar.detallePaciente}
             onGenerateReport={(idPaciente) => {
               setReportPatientId(idPaciente);
               setSelectedPatient(null);
@@ -508,7 +609,7 @@ export default function App() {
           <DetalleSolicitudAdmin
             request={selectedAdminRequest}
             idAdmin={sesion.id_rol}
-            onBack={() => setSelectedAdminRequest(null)}
+            onBack={cerrar.detalleSolicitud}
             onFinishAction={() => setSelectedAdminRequest(null)}
             onNavigatePerfil={() => setActiveTab('Perfil')}
           />
@@ -582,7 +683,7 @@ export default function App() {
             {renderScreen()}
           </View>
 
-          {!isViewingSubscreen && (
+          {mostrarBarraInferior({ android: Platform.OS === 'android', tecladoVisible: teclado.visible, pantallaConBarra: !isViewingSubscreen }) && (
             <BottomNavBar
               role={currentUser.role}
               activeTab={activeTab}

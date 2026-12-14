@@ -4,10 +4,9 @@ import {
   Text,
   StyleSheet,
   ScrollView,
-  KeyboardAvoidingView,
-  Platform,
   Image,
 } from 'react-native';
+import { PantallaConTeclado, RefVista } from '../../shared/PantallaConTeclado';
 import { TopHeader } from '../../shared/TopHeader';
 import { InputField } from '../../shared/InputField';
 import { CustomButton } from '../../shared/CustomButton';
@@ -36,6 +35,7 @@ interface EditarMedicoProps {
 }
 
 export const EditarMedico: React.FC<EditarMedicoProps> = ({ idMedico, perfil, onBack, onGuardado }) => {
+  const refBotonPrincipal = useRef<RefVista>(null);
   const [form, setForm] = useState<FormEdicionMedico>(() => formDesdePerfilMedico(perfil));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [aviso, setAviso] = useState('');
@@ -88,17 +88,47 @@ export const EditarMedico: React.FC<EditarMedicoProps> = ({ idMedico, perfil, on
   const vistaCarnet = form.carnet?.uri ?? perfil.carnetUrl;
 
   return (
-    <KeyboardAvoidingView
+    <PantallaConTeclado
+      refBotonPrincipal={refBotonPrincipal}
+      modo="scroll"
       style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
-      <TopHeader title="Editar mis datos" showBack onBack={onBack} />
+      contentContainerStyle={styles.scrollContent}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+      antes={<><TopHeader title="Editar mis datos" showBack onBack={onBack} /></>}
+      despues={
+        <>
+          <ModalMensaje
+        visible={confirmar}
+        titulo="¿Guardar los cambios?"
+        mensaje={
+          cambiaCorreo
+            ? 'Vas a cambiar tu correo electrónico. Con ese correo iniciarás sesión desde ahora.'
+            : 'Se actualizarán tus datos de contacto.'
+        }
+        textoConfirmar="Guardar"
+        onConfirm={handleConfirmar}
+        textoCancelar="Revisar"
+        onCancel={() => setConfirmar(false)}
+        loading={guardando}
+        testIDPrefix="medico-editar-confirmacion"
+      />
 
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
+      <ModalMensaje
+        visible={resultado !== null}
+        titulo={resultado?.ok ? 'Datos actualizados' : 'No se pudo guardar'}
+        mensaje={resultado?.mensaje ?? ''}
+        textoConfirmar={resultado?.ok ? 'Listo' : 'Cerrar'}
+        onConfirm={() => {
+          const ok = resultado?.ok;
+          setResultado(null);
+          if (ok) onGuardado();
+        }}
+        testIDPrefix="medico-editar-resultado"
+      />
+        </>
+      }
+    >
         <Text style={styles.nota}>
           Solo puedes cambiar tu teléfono, correo, departamento y carnet. El nombre y la fecha de nacimiento no se editan desde la app.
         </Text>
@@ -149,46 +179,19 @@ export const EditarMedico: React.FC<EditarMedicoProps> = ({ idMedico, perfil, on
 
         {aviso ? <Text style={styles.aviso} testID="medico-editar-aviso">{aviso}</Text> : null}
 
-        <CustomButton
-          title="Guardar cambios"
-          onPress={handleGuardar}
-          iconLeft="check"
-          size="lg"
-          style={styles.saveBtn}
-          testID="medico-editar-guardar"
-        />
+        {/* Botón principal: el envoltorio lo deja a la vista junto al campo enfocado si cabe (ADR-0016) */}
+        <View ref={refBotonPrincipal} collapsable={false}>
+          <CustomButton
+            title="Guardar cambios"
+            onPress={handleGuardar}
+            iconLeft="check"
+            size="lg"
+            style={styles.saveBtn}
+            testID="medico-editar-guardar"
+          />
+        </View>
         <CustomButton title="Cancelar" onPress={onBack} variant="ghost" testID="medico-editar-cancelar" />
-      </ScrollView>
-
-      <ModalMensaje
-        visible={confirmar}
-        titulo="¿Guardar los cambios?"
-        mensaje={
-          cambiaCorreo
-            ? 'Vas a cambiar tu correo electrónico. Con ese correo iniciarás sesión desde ahora.'
-            : 'Se actualizarán tus datos de contacto.'
-        }
-        textoConfirmar="Guardar"
-        onConfirm={handleConfirmar}
-        textoCancelar="Revisar"
-        onCancel={() => setConfirmar(false)}
-        loading={guardando}
-        testIDPrefix="medico-editar-confirmacion"
-      />
-
-      <ModalMensaje
-        visible={resultado !== null}
-        titulo={resultado?.ok ? 'Datos actualizados' : 'No se pudo guardar'}
-        mensaje={resultado?.mensaje ?? ''}
-        textoConfirmar={resultado?.ok ? 'Listo' : 'Cerrar'}
-        onConfirm={() => {
-          const ok = resultado?.ok;
-          setResultado(null);
-          if (ok) onGuardado();
-        }}
-        testIDPrefix="medico-editar-resultado"
-      />
-    </KeyboardAvoidingView>
+      </PantallaConTeclado>
   );
 };
 

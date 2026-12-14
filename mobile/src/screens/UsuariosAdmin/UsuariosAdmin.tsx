@@ -6,6 +6,7 @@ import {
   ScrollView,
   ActivityIndicator,
 } from 'react-native';
+import { PantallaConTeclado } from '../../shared/PantallaConTeclado';
 import { TopHeader } from '../../shared/TopHeader';
 import { CustomButton } from '../../shared/CustomButton';
 import {
@@ -100,7 +101,10 @@ export const UsuariosAdmin: React.FC<UsuariosAdminProps> = ({
         hasUnreadNotifications={USE_MOCK}
       />
 
-      <ScrollView
+      <PantallaConTeclado
+        modo="scroll"
+        evitarTecladoIos={false}
+        keyboardDismissMode="on-drag"
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
@@ -147,7 +151,7 @@ export const UsuariosAdmin: React.FC<UsuariosAdminProps> = ({
             />
           ))
         )}
-      </ScrollView>
+      </PantallaConTeclado>
 
       <ModalEditarUsuario
         user={selectedUser}

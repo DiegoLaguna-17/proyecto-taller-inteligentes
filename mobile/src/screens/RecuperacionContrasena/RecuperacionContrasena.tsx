@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, Text, StyleSheet, ScrollView } from 'react-native';
+import { PantallaConTeclado } from '../../shared/PantallaConTeclado';
 import { CustomButton } from '../../shared/CustomButton';
 import { Icon } from '../../shared/Icon';
 import { COLORS } from '../../utils/colors';
@@ -13,6 +14,7 @@ import {
   conCodigoEnviado,
   conToken,
   tiempoTerminado,
+  retrocederRecuperacion,
   tokenVencido,
   segundosRestantes,
   reglaIncumplida,
@@ -24,19 +26,22 @@ import {
   MENSAJE_NO_COINCIDEN,
 } from '../../services/recuperacion';
 import { PasoCorreo } from './PasoCorreo';
+import type { RegistroAtras } from '../../utils/navegacionAtras';
 import { PasoCodigo } from './PasoCodigo';
 import { PasoNuevaContrasena } from './PasoNuevaContrasena';
 
 interface RecuperacionContrasenaProps {
   /** Vuelve al login; con aviso cuando la contraseña se actualizó. No inicia sesión. */
   onVolverAlLogin: (aviso?: string) => void;
+  /** Informa a App.tsx el paso y el «Volver», para el botón atrás de Android (ADR-0016). */
+  onRegistrarAtras?: (registro: RegistroAtras | null) => void;
 }
 
 const NUMERO_DE_PASO = { correo: 1, codigo: 2, nueva: 3 } as const;
 
 // Recuperación de contraseña (REQ-009, ADR-0015). El correo, el código y el token viven SOLO en este estado:
 // nada va a SecureStore, a parámetros de navegación ni a logs, y todo se descarta al salir del flujo.
-export const RecuperacionContrasena: React.FC<RecuperacionContrasenaProps> = ({ onVolverAlLogin }) => {
+export const RecuperacionContrasena: React.FC<RecuperacionContrasenaProps> = ({ onVolverAlLogin, onRegistrarAtras }) => {
   const [estado, setEstado] = useState<EstadoRecuperacion>(() => estadoInicial());
   const [error, setError] = useState('');
   const [cargando, setCargando] = useState(false);
@@ -132,14 +137,23 @@ export const RecuperacionContrasena: React.FC<RecuperacionContrasenaProps> = ({ 
     setError('');
     if (estado.paso === 'correo') return salir();
     // Desde el código o la contraseña nueva se vuelve a la pantalla 1, sin código ni token
-    setEstado((e) => ({ ...estadoInicial(), correo: e.correo }));
+    setEstado(retrocederRecuperacion);
   };
 
   const paso = estado.paso;
 
+  // Botón atrás de Android (ADR-0016): el mismo «Volver» (pasos 2 y 3 → paso 1 sin código ni token); nada mientras carga
+  useEffect(() => {
+    onRegistrarAtras?.({ paso, volver: cargando ? () => {} : volver });
+  }, [paso, cargando]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => onRegistrarAtras?.(null), []); // eslint-disable-line react-hooks/exhaustive-deps
+
   return (
-    <KeyboardAvoidingView style={styles.contenedor} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+    <PantallaConTeclado
+      modo="scroll"
+      style={styles.contenedor}
+      contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
+    >
         <View style={styles.cabecera}>
           <View style={styles.insignia}>
             <Icon name="lock" size={32} color={COLORS.primary} />
@@ -186,8 +200,7 @@ export const RecuperacionContrasena: React.FC<RecuperacionContrasenaProps> = ({ 
           testID="recuperacion-volver"
           style={styles.volver}
         />
-      </ScrollView>
-    </KeyboardAvoidingView>
+      </PantallaConTeclado>
   );
 };
 

@@ -36,7 +36,8 @@ export const ResultadoClasificacionModal: React.FC<ResultadoClasificacionModalPr
   const message = mensajeResultado(resultado, alerta);
 
   return (
-    <Modal visible={visible} transparent animationType="slide">
+    // «Atrás» de Android (ADR-0016): como su botón (volver al inicio)
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onGoHome}>
       <View style={styles.overlay} testID="registro-resultado">
         <View style={styles.card}>
           <View style={styles.stepBadge}>

@@ -57,7 +57,16 @@ export const ModalEditarUsuario: React.FC<ModalEditarUsuarioProps> = ({
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    // «Atrás» de Android (ADR-0016): en la confirmación, como «Cancelar» (nada mientras se activa); si no, como «Cerrar»
+    <Modal
+      visible={visible}
+      transparent
+      animationType="slide"
+      onRequestClose={() => {
+        if (!confirmando) return onClose();
+        if (!activando) setConfirmando(false);
+      }}
+    >
       <View style={styles.overlay} testID="admin-modal">
         <View style={styles.modalCard}>
           <View style={styles.headerRow}>

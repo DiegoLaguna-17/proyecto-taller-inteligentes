@@ -11,7 +11,7 @@
     },
     "android": {
       "package": "com.glucotracker.app",
-      "versionCode": 3,
+      "versionCode": 4,
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -37,10 +37,16 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "GlucoTracker necesita acceder a tus fotos para elegir tu foto de perfil."
+          "photosPermission": "GlucoTracker necesita acceder a tus fotos para elegir tu foto de perfil.",
+          "microphonePermission": false
         }
       ],
       "expo-sharing"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "ba210c28-c82a-4172-a34b-863c41d24122"
+      }
+    }
   }
 }

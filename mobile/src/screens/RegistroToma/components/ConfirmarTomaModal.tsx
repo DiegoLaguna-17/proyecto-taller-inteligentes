@@ -23,7 +23,10 @@ export const ConfirmarTomaModal: React.FC<ConfirmarTomaModalProps> = ({
   onCancel,
 }) => {
   return (
-    <Modal visible={visible} transparent animationType="fade">
+    // «Atrás» de Android (ADR-0016): como «Cancelar»; nada mientras se guarda
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={() => {
+        if (!loading) onCancel();
+      }}>
       <View style={styles.overlay} testID="registro-confirmacion">
         <View style={styles.card}>
           <Text style={styles.title}>¿Confirmas esta toma?</Text>

@@ -6,6 +6,7 @@ import {
   ScrollView,
   ActivityIndicator,
 } from 'react-native';
+import { PantallaConTeclado, RefVista } from '../../shared/PantallaConTeclado';
 import { TopHeader } from '../../shared/TopHeader';
 import { Icon } from '../../shared/Icon';
 import { CustomButton } from '../../shared/CustomButton';
@@ -38,6 +39,7 @@ export const RegistroToma: React.FC<RegistroTomaProps> = ({
   onBack,
   onSaveSuccess,
 }) => {
+  const refBotonPrincipal = useRef<RefVista>(null);
   const [valor, setValor] = useState('');
   const [momentos, setMomentos] = useState<OpcionMomento[]>([]);
   const [momentoId, setMomentoId] = useState<number | null>(null);
@@ -132,7 +134,10 @@ export const RegistroToma: React.FC<RegistroTomaProps> = ({
         onBack={onBack}
       />
 
-      <ScrollView
+      <PantallaConTeclado
+      refBotonPrincipal={refBotonPrincipal}
+        modo="scroll"
+        evitarTecladoIos={false}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
@@ -189,17 +194,20 @@ export const RegistroToma: React.FC<RegistroTomaProps> = ({
             ) : null}
 
             {/* Save button */}
-            <CustomButton
-              title="Guardar toma"
-              onPress={handleSave}
-              iconLeft="check"
-              size="lg"
-              style={styles.saveBtn}
-              testID="registro-enviar"
-            />
+            {/* Botón principal: el envoltorio lo deja a la vista junto al campo enfocado si cabe (ADR-0016) */}
+            <View ref={refBotonPrincipal} collapsable={false}>
+              <CustomButton
+                title="Guardar toma"
+                onPress={handleSave}
+                iconLeft="check"
+                size="lg"
+                style={styles.saveBtn}
+                testID="registro-enviar"
+              />
+            </View>
           </>
         )}
-      </ScrollView>
+      </PantallaConTeclado>
 
       <ConfirmarTomaModal
         visible={showConfirm}
