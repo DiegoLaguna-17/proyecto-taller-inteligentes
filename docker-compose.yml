@@ -1,6 +1,7 @@
 # GlucoTracker — los tres servicios del backend con un solo comando (ADR-0010, design.md § Contenedores).
 #
 #   docker compose up -d --build        # backend (8000), nlp_service (8001) y ml_service (solo red interna)
+#   (en la VM, con COMPOSE_PROFILES=https en backend/.env, arranca tambien caddy: HTTPS en 80/443, ADR-0017)
 #   docker compose ps
 #   docker compose down                 # el modelo de ML se conserva en el volumen ml_artefactos
 #
@@ -46,7 +47,10 @@ services:
       ML_URL: http://ml_service:8002            # direccion INTERNA (nunca publica)
       ML_TIMEOUT: ${ML_TIMEOUT:-2.0}            # segundos; sin reintentos
       ML_DURACION_DEFECTO_ANIOS: ${ML_DURACION_DEFECTO_ANIOS:-6.5}   # mediana del conjunto sintetico (estimada)
-    networks: [publica, red_ml]   # red_ml: para llamar al servicio de ML por su nombre (ADR-0011)
+      # Proxy de confianza para X-Forwarded-For (ADR-0017): solo la IP FIJA de caddy en red_proxy. Valor fijo, no
+      # variable: environment gana a env_file, asi que un FORWARDED_ALLOW_IPS del .env no lo cambia. Nunca "*".
+      FORWARDED_ALLOW_IPS: "127.0.0.1,10.250.250.2"
+    networks: [publica, red_ml, red_proxy]   # red_ml: llamar al ML (ADR-0011); red_proxy: detras de caddy (ADR-0017)
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)"]
@@ -62,11 +66,12 @@ services:
       - path: ./backend/nlp_service/.env
         required: false
     environment:
-      # IP del proxy en el que confiar para X-Forwarded-For (limite de tasa por IP). En Azure: la IP del ingress.
-      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
+      # Proxy de confianza para X-Forwarded-For (limite de tasa por IP, ADR-0017): la IP FIJA de caddy. Valor fijo,
+      # igual que en el backend; un FORWARDED_ALLOW_IPS del .env no lo cambia. Nunca "*".
+      FORWARDED_ALLOW_IPS: "127.0.0.1,10.250.250.2"
     ports:
       - "${NLP_PORT:-8001}:8001"
-    networks: [publica]
+    networks: [publica, red_proxy]
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=3).status == 200 else 1)"]
@@ -93,6 +98,23 @@ services:
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8002/health', timeout=3).status == 200 else 1)"]
       <<: *salud
+
+  # HTTPS con Caddy (ADR-0017): solo en la VM (perfil 'https'). Publica 80 y 443, termina TLS con Let's Encrypt y
+  # reenvia a backend:8000 y nlp_service:8001 por red_proxy. NO esta en red_ml: el ML no pasa por Caddy (ADR-0008).
+  caddy:
+    profiles: [https]
+    image: caddy:2.11.9-alpine
+    ports:
+      - "80:80"     # reto ACME y redireccion a HTTPS
+      - "443:443"   # HTTPS (solo TCP)
+    volumes:
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_datos:/data       # certificados y cuenta ACME: no se pierden al recrear el contenedor
+      - caddy_config:/config
+    networks:
+      red_proxy:
+        ipv4_address: 10.250.250.2   # la misma IP que FORWARDED_ALLOW_IPS de backend y nlp_service
+    restart: unless-stopped
 
   # --- Entrenamiento de una sola ejecucion (perfil 'entrenamiento'; no arranca con 'up') -------------------
   ml_entrenar_real:
@@ -157,6 +179,16 @@ networks:
   publica: {}
   red_ml:
     internal: true   # sin salida a Internet ni acceso desde el host: solo backend y ml_service
+  # Solo caddy, backend y nlp_service (ADR-0017). Subred fija para que caddy tenga siempre 10.250.250.2; las IP
+  # automaticas salen de ip_range (.4 a .6) para que ningun otro contenedor ocupe la de caddy. No es interna:
+  # caddy necesita salida a Internet para pedir los certificados.
+  red_proxy:
+    ipam:
+      config:
+        - subnet: 10.250.250.0/29
+          ip_range: 10.250.250.4/30
 
 volumes:
   ml_artefactos: {}
+  caddy_datos: {}
+  caddy_config: {}

@@ -180,3 +180,122 @@ def test_el_ml_no_publica_puertos_y_solo_esta_en_la_red_interna():
     backend = _bloque_compose("backend")
     assert "red_ml" in backend and "ML_URL: http://ml_service:8002" in backend
     assert "ML_ENABLED" not in re.sub(r"#.*", "", backend)  # se activa en backend/.env, no en Compose
+
+# --- HTTPS con Caddy (ADR-0017, TASK-079a) -------------------------------------------------------------------------
+
+IP_CADDY = "10.250.250.2"
+UPSTREAMS_PERMITIDOS = {"backend:8000", "nlp_service:8001"}
+
+
+def _leer_caddyfile() -> str:
+    ruta = BACKEND.parent / "deploy" / "caddy" / "Caddyfile"
+    if not ruta.exists():
+        pytest.skip("deploy/caddy/Caddyfile no esta en la imagen de pruebas (se verifica en el CI fuera del contenedor)")
+    return ruta.read_text(encoding="utf-8")
+
+
+def _servicios_compose() -> dict:
+    compose = _leer_compose()
+    seccion = compose[compose.index("\nservices:\n"): compose.index("\nnetworks:\n")]
+    nombres = re.findall(r"^  ([a-z_]+):\n", seccion, re.MULTILINE)
+    return {nombre: _bloque_compose(nombre) for nombre in nombres}
+
+
+def _sitios_caddy() -> dict:
+    """Bloques de sitio del Caddyfile: {host: cuerpo}. El bloque global (sin nombre) se omite."""
+    texto = "\n".join(l for l in _leer_caddyfile().splitlines() if not l.lstrip().startswith("#"))
+    return dict(re.findall(r"^([a-z0-9.-]+\.[a-z]+) \{\n(.*?)^\}", texto, re.MULTILINE | re.DOTALL))
+
+
+def test_caddy_va_en_el_perfil_https_con_imagen_fijada_volumenes_y_reinicio():
+    caddy = _bloque_compose("caddy")
+    assert "profiles: [https]" in caddy
+    imagen = re.search(r"image:\s*(\S+)", caddy).group(1)
+    assert re.fullmatch(r"caddy:\d+\.\d+\.\d+(-alpine)?", imagen), imagen  # version exacta, nunca latest
+    assert "caddy_datos:/data" in caddy and "caddy_config:/config" in caddy  # certificados persistentes
+    assert re.search(r"^volumes:\n(?:  .*\n)*  caddy_datos:", _leer_compose(), re.MULTILINE)
+    assert "restart: unless-stopped" in caddy
+    assert '"80:80"' in caddy and '"443:443"' in caddy
+
+
+def test_caddy_no_esta_en_red_ml_y_red_proxy_solo_tiene_caddy_backend_y_nlp():
+    servicios = _servicios_compose()
+    assert "red_ml" not in servicios["caddy"]
+    assert re.search(rf"red_proxy:\s*\n\s+ipv4_address: {re.escape(IP_CADDY)}", servicios["caddy"])
+    en_red_proxy = {n for n, bloque in servicios.items() if "red_proxy" in bloque}
+    assert en_red_proxy == {"caddy", "backend", "nlp_service"}
+    compose = _leer_compose()
+    assert re.search(r"red_proxy:\n(?:\s+#.*\n)*\s+ipam:\n\s+config:\n\s+- subnet: 10\.250\.250\.0/29", compose)
+    assert not re.search(r"red_proxy:\s*\n\s+internal: true", compose)  # caddy necesita salida para ACME
+
+
+def test_el_ml_sigue_sin_puertos_y_sin_pasar_por_caddy():
+    servicios = _servicios_compose()
+    assert not re.search(r"^\s+ports:", servicios["ml_service"], re.MULTILINE)
+    assert "red_proxy" not in servicios["ml_service"]
+    texto = _leer_caddyfile()
+    assert "ml_service" not in texto and "8002" not in texto
+
+
+def test_el_caddyfile_solo_hace_proxy_al_backend_y_al_chatbot():
+    sitios = _sitios_caddy()
+    assert set(sitios) == {"api.apiglucotracker.com", "chatbot.apiglucotracker.com"}
+    upstreams = set(re.findall(r"reverse_proxy\s+(\S+)", _leer_caddyfile()))
+    assert upstreams == UPSTREAMS_PERMITIDOS
+    assert "backend:8000" in sitios["api.apiglucotracker.com"]
+    assert "nlp_service:8001" in sitios["chatbot.apiglucotracker.com"]
+
+
+def test_el_caddyfile_bloquea_metrics_en_cada_host():
+    for host, cuerpo in _sitios_caddy().items():
+        assert re.search(r"@metrics path /metrics /metrics/\*", cuerpo), host
+        assert re.search(r"handle @metrics \{\s*respond 404\s*\}", cuerpo), host
+
+
+def test_el_caddyfile_no_tiene_secretos_ni_registro_de_accesos_ni_confia_en_cabeceras():
+    codigo = "\n".join(l for l in _leer_caddyfile().splitlines() if not l.lstrip().startswith("#"))
+    assert not re.search(r"\bemail\b|@[a-z0-9-]+\.[a-z]", codigo, re.IGNORECASE)  # sin correo ACME
+    assert not re.search(r"(?i)(password|secret|token|api[_-]?key|basicauth|basic_auth)", codigo)
+    assert "{$" not in codigo and "{env." not in codigo  # nada leido del entorno
+    assert not re.search(r"^\s*log\b", codigo, re.MULTILINE)  # sin IPs ni rutas en logs (NFR-001)
+    assert "trusted_proxies" not in codigo  # Caddy ignora el X-Forwarded-For que mande el cliente
+    assert "Strict-Transport-Security" not in codigo  # cabeceras: otro bloque de TASK-079
+
+
+def test_forwarded_allow_ips_es_fijo_y_coincide_con_la_ip_de_caddy():
+    servicios = _servicios_compose()
+    for nombre in ("backend", "nlp_service"):
+        m = re.search(r"^\s+FORWARDED_ALLOW_IPS:\s*(.+)$", servicios[nombre], re.MULTILINE)
+        assert m, nombre
+        valor = m.group(1).strip().strip('"').strip("'")
+        assert "$" not in valor, nombre  # valor fijo: ni el .env ni la raiz lo cambian
+        assert "*" not in valor, nombre
+        assert set(valor.split(",")) == {"127.0.0.1", IP_CADDY}, nombre
+
+
+def test_environment_gana_a_env_file_en_compose(tmp_path):
+    """Un FORWARDED_ALLOW_IPS="*" en el env_file no sustituye el valor fijo de environment (docker compose config)."""
+    import json
+    import shutil
+    import subprocess
+
+    if not shutil.which("docker"):
+        pytest.skip("docker no esta disponible")
+    (tmp_path / "servicio.env").write_text("FORWARDED_ALLOW_IPS=*\n", encoding="utf-8")
+    (tmp_path / "compose.yml").write_text(
+        "services:\n"
+        "  s:\n"
+        "    image: busybox\n"
+        "    env_file: [servicio.env]\n"
+        "    environment:\n"
+        f'      FORWARDED_ALLOW_IPS: "127.0.0.1,{IP_CADDY}"\n',
+        encoding="utf-8",
+    )
+    r = subprocess.run(
+        ["docker", "compose", "-f", "compose.yml", "config", "--format", "json"],
+        cwd=tmp_path, capture_output=True, text=True, timeout=60,
+    )
+    if r.returncode != 0:
+        pytest.skip("docker compose no esta disponible")
+    entorno = json.loads(r.stdout)["services"]["s"]["environment"]
+    assert entorno["FORWARDED_ALLOW_IPS"] == f"127.0.0.1,{IP_CADDY}"

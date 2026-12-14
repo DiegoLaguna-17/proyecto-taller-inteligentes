@@ -199,7 +199,7 @@ Los tres servicios del backend (backend de negocio, chatbot NLP y servicio de ML
 cp backend/.env.example backend/.env
 cp backend/nlp_service/.env.example backend/nlp_service/.env
 cp backend/ml_service/.env.example backend/ml_service/.env
-cp .env.example .env            # solo variables NO secretas de Compose (ML_MODELO, FORWARDED_ALLOW_IPS)
+cp .env.example .env            # solo variables NO secretas de Compose (ML_MODELO, ML_TIMEOUT, puertos)
 
 # 2. Construir y levantar (backend 8000, nlp_service 8001; ml_service solo en la red interna)
 docker compose up -d --build
@@ -239,7 +239,8 @@ docker compose exec -T backend python -c "import urllib.request; print(urllib.re
 ### Seguridad y cosas a tener en cuenta
 - Ningún `.env`, `.pkl` ni clave entra en las imágenes (cada contexto de build tiene su `.dockerignore`) y los contenedores no corren como root.
 - `backend/.env` solo debe tener las variables del backend. Si tiene `NLP_PROVIDER_API_KEY`, esa clave llegaría al contenedor del backend sin necesitarla: quítala de ahí (va solo en `backend/nlp_service/.env`).
-- El límite de tasa del chatbot usa la IP del cliente. Detrás de Docker o de un proxy hay que poner la IP del proxy en `FORWARDED_ALLOW_IPS`; si no, todos los clientes comparten la misma IP.
+- Los límites por IP (chatbot y recuperación de contraseña) usan la IP del cliente. `FORWARDED_ALLOW_IPS` es un valor fijo en `docker-compose.yml` (`127.0.0.1,10.250.250.2`, la IP fija de Caddy, ADR-0017): por HTTPS se ve la IP real; por 8000/8001 directos, todos comparten la de Docker.
+- HTTPS en la VM: servicio `caddy` (perfil `https`, `deploy/caddy/Caddyfile`), activado con `COMPOSE_PROFILES=https` en `backend/.env`. En desarrollo no arranca. Pasos en `docs/despliegue-azure.md` § 10.
 - El backend de negocio todavía no exige autenticación (ver `docs/risks.md`, RB-01): no lo expongas públicamente con datos reales.
 
 ### Monitoreo con Prometheus y Grafana (ADR-0012)
