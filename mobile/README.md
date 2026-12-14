@@ -145,6 +145,8 @@ En Android el teclado ya no tapa el campo que estás escribiendo ni el botón pr
 
 ### Verificación manual en dispositivo (TASK-077)
 
+> **Estado (2026-12-14):** el usuario recorrió esta lista en la tablet y en el teléfono con el APK `versionCode` 4 y TASK-077 está cerrada. Queda sin verificar **TalkBack** (lector de pantalla), registrado en RT-07. La lista se conserva para repetirla en compilaciones nuevas.
+
 Con el APK de `versionCode` 4 (o Expo Go). Marca cada punto en la **tablet Samsung** y en un **teléfono**, con **Samsung Keyboard** y con **Gboard**.
 
 **a. Teclado.** En cada pantalla: el campo enfocado y el botón principal se ven; sin saltos al abrir y cerrar el teclado; nada queda bajo la barra de gestos o los botones de Android.

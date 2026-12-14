@@ -4,10 +4,10 @@
 
 ## ⚡ Resume from here
 
-**Active task:** TASK-075 a TASK-077 — Teclado y botón «atrás» de Android (REQ-010, ADR-0016), rama `ui/teclado-y-atras`. Fases 0 a 3 hechas y sin commitear (TASK-075, 076 y 078 [x]; TASK-077 [~]). **Pendiente del usuario:** compilar el APK `versionCode` 4 y recorrer la lista de `mobile/README.md` § Verificación manual en la tablet y el teléfono; después, los commits. TASK-078 (sin permiso de micrófono) hecha. Parar al final de cada fase. La recuperación de contraseña ya está en `main` (TASK-074 sigue [~] a falta de la prueba manual del usuario).
-**Phase:** Phase 5: Frontend Móvil (UI/UX)
-**Status:** in progress — Fase 3 cerrada por Claude; falta la verificación en dispositivo. Móvil 300 pruebas
-**Blocker (if any):** ninguno. En `mobile/app.json` se conserva el `projectId` de EAS (cambio del usuario) y se quitó `RECORD_AUDIO` (TASK-078).
+**Active task:** ninguna en curso. Estado al 2026-12-14: móvil, recuperación de contraseña, teclado y botón «atrás» verificados por el usuario en dispositivo (tablet y teléfono, APK `versionCode` 4); CI en verde y despliegue a la VM de Azure funcionando; JWT activo en la VM. Siguiente trabajo definido pero sin ejecutar: TASK-079 (Etapa B de seguridad: HTTPS con Caddy, login, OTP, CORS, administradores con token, `/metrics`, RB-11).
+**Phase:** Phase 5: Frontend Móvil (cerrada) — pendiente la Etapa B de seguridad
+ documentación al día (2026-12-14). Abiertas: TASK-002/002a (HTTPS → TASK-079), 025a (HTTPS y logs), 014 (ruta `/auth/login`, TASK-029), 015/016/019/020 (rutas del contrato), TASK-079 (Etapa B, sin ejecutar) y el grupo ML (sin cambios). Monitoreo (026, 026a-d) y TASK-002b cerradas.
+**Blocker (if any):** ninguno. TalkBack (lector de pantalla) sin verificar (RT-07). RB-11 (dos contraseñas sin hash, ya identificadas) sigue abierto hasta la Etapa B.
 
 > On session start: read this file first, then requirements.md,
 > design.md, and tasks.md. Do not ask what to work on — resume
@@ -19,6 +19,7 @@
 
 | # | Date | What was done | Files changed |
 |---|---|---|---|
+| 36 | 2026-12-14 | Cierre documental tras la verificación del usuario en dispositivo y en la VM: tasks.md (TASK-021 a 067, 074 y 077 en [x]; TASK-004 con criterio Expo; TASK-002c y TASK-001 cerradas; TASK-002/002a/002b y 026/026a/026b/026d reconciliadas con la VM y el túnel SSH; nueva TASK-079 de la Etapa B, sin ejecutar), RT-07 mitigado con TalkBack sin verificar, RB-11 con las cuentas identificadas. Solo documentación. | tasks.md, docs/risks.md, CONTEXT.md, mobile/README.md |
 | 35 | 2026-12-12 | Cierre, Fase 3 (TASK-077, [~]): documentación alineada, `versionCode` 4, lista de verificación manual en `mobile/README.md`, RT-07 actualizado. | mobile/app.json, mobile/README.md, design.md, docs/adr/0016, docs/risks.md, tasks.md, CONTEXT.md |
 | 35 | 2026-12-12 | Botón atrás, Fase 2 (TASK-076): `utils/navegacionAtras.ts` (13 pruebas), único `BackHandler` en `App.tsx` con las acciones de las flechas, pasos informados por login y recuperación, `retrocederRecuperacion`, `onRequestClose` en los 7 modales, README. Móvil 300. | mobile/App.tsx, mobile/README.md, mobile/src/utils/navegacionAtras{,.test}.ts, mobile/src/services/recuperacion.ts, mobile/src/screens/{InicioSesion,RecuperacionContrasena}, los 7 modales, design.md, docs/adr/0016, tasks.md, CONTEXT.md |
 | 35 | 2026-12-12 | Teclado, Fase 1 (TASK-075) y TASK-078: `utils/teclado.ts` (19 pruebas), `useAlturaTeclado`, `PantallaConTeclado`, 11 pantallas migradas, barra inferior oculta con el teclado en Android, `InputField` con desplazamiento al enfocar; `app.json` sin `RECORD_AUDIO` y `expo-image-picker` con `microphonePermission: false`. Móvil 287. | mobile/App.tsx, mobile/app.json, mobile/src/utils/teclado{,.test}.ts, mobile/src/shared/{useAlturaTeclado.ts,PantallaConTeclado.tsx,InputField.tsx}, mobile/src/screens/{ChatBot,AlertasMedico/components/ResponderAlertaModal,InicioSesion,SolicitudRegistro,RecuperacionContrasena,EditarPaciente,EditarMedico,RegistroToma,RegistroTomaMedico,PacientesMedico,UsuariosAdmin}, design.md, tasks.md, CONTEXT.md |
