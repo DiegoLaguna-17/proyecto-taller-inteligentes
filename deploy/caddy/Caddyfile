@@ -1,0 +1,36 @@
+# HTTPS con Caddy delante del backend y del chatbot (ADR-0017, design.md § Contenedores > HTTPS con Caddy).
+# Solo arranca en la VM (perfil "https" del compose). Certificados de Let's Encrypt, emitidos y renovados por Caddy;
+# se guardan en el volumen caddy_datos. HTTP (80) redirige a HTTPS (443).
+#
+# - Sin secretos ni correo ACME en este archivo.
+# - Sin registro de accesos (no hay directiva log): no se escriben IPs ni rutas (NFR-001).
+# - /metrics responde 404 en los hosts publicos; Prometheus lo lee por la red interna.
+# - El servicio de ML NO pasa por aqui (ADR-0008): ningun bloque apunta a el y Caddy no esta en su red.
+# - Caddy ignora el X-Forwarded-For que mande el cliente y escribe el suyo con la IP de la conexion; backend y
+#   chatbot confian solo en la IP fija de Caddy (FORWARDED_ALLOW_IPS en docker-compose.yml).
+{
+	servers {
+		# Solo TCP: en Azure esta abierto 443/TCP, no se anuncia HTTP/3 (UDP).
+		protocols h1 h2
+	}
+}
+
+api.apiglucotracker.com {
+	@metrics path /metrics /metrics/*
+	handle @metrics {
+		respond 404
+	}
+	handle {
+		reverse_proxy backend:8000
+	}
+}
+
+chatbot.apiglucotracker.com {
+	@metrics path /metrics /metrics/*
+	handle @metrics {
+		respond 404
+	}
+	handle {
+		reverse_proxy nlp_service:8001
+	}
+}

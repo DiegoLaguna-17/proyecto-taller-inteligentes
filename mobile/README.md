@@ -100,7 +100,14 @@ En el celular `localhost` es el propio celular. Pon la **IP local de la PC** que
 1. En la PC: `ipconfig` (Windows) o `ifconfig`/`ip a` (Linux/macOS) y toma la "Dirección IPv4" de la red Wi-Fi.
 2. Escríbela en `mobile/.env` (`EXPO_PUBLIC_API_URL=http://<esa IP>:8000`, `EXPO_PUBLIC_NLP_URL=http://<esa IP>:8001`). Si cambiaste `BACKEND_PORT` o `NLP_PORT` en el compose, usa esos puertos.
 3. Si el celular no llega a la PC, revisa el firewall de Windows para los puertos 8000 y 8001 (red privada). Con `docker compose ps` comprueba que los servicios estén `healthy`.
-4. Las llamadas son `http://` (solo desarrollo). En producción hará falta HTTPS (ver Open Questions de design.md).
+4. Las llamadas son `http://` (solo desarrollo). Funciona en **Expo Go**, que tiene sus propios permisos de red y no usa la configuración nativa de `app.json`. El **APK** (`versionCode` 5 en adelante) ya **no** permite tráfico en claro: no sirve para probar contra `http://<IP de la PC>`, solo contra los hosts HTTPS.
+
+### HTTPS en el APK (ADR-0017, TASK-079a)
+
+- El APK habla con `https://api.apiglucotracker.com` (backend) y `https://chatbot.apiglucotracker.com` (chatbot), **sin puerto**, mediante las variables de EAS del entorno `preview`: `EXPO_PUBLIC_API_URL` y `EXPO_PUBLIC_NLP_URL`. Los comandos `eas env:update` están en `docs/despliegue-azure.md` § 10, paso d.
+- `app.json` ya no tiene `usesCleartextTraffic`: se quitó la entrada de `expo-build-properties`, que solo hacía eso. Android bloquea `http://` en el APK.
+- `versionCode` pasó de 4 a 5. El APK `versionCode` 4, que habla por `http://IP:8000/8001`, deja de funcionar cuando se cierren esos puertos en Azure (paso e de la misma guía).
+- No cambia el código de la app. Con `npx expo start` y Expo Go se sigue usando `mobile/.env` con `http://<IP de la PC>`; también se puede apuntar a los hosts HTTPS.
 
 ### 3. Probar con Expo Go
 
